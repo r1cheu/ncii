@@ -1,0 +1,37 @@
+[workspace]
+authors = ["r1cheu <chenrulei@cemps.ac.cn>"]
+channels = ['conda-forge', 'bioconda', 'https://prefix.dev/gelex']
+name = "ncii"
+platforms = ['linux-64']
+version = "0.1.0"
+
+[tasks]
+
+[dependencies]
+gelexy = ">=0.2.2,<0.3"
+gelex = ">=0.21.4,<0.22"
+python = ">=3.14.11,<3.15"
+numpy = ">=2.5.5,<3"
+pandas = ">=3.1.2,<4"
+scipy = ">=1.18.1,<2"
+matplotlib = ">=3.11.2,<4"
+statsmodels = ">=0.15.0,<0.16"
+tqdm = ">=4.70.1,<5"
+plink2 = ">=2.0.0a.6.9,<3"
+doit = ">=0.37.0,<0.38"
+
+[pypi-dependencies]
+bed-reader = ">=1.3.0, <2"
+ncii = { path = ".", editable = true }
+
+[environments.lint]
+dependencies = { ty = ">=1.4.0,<2", ruff = ">=0.17.7,<0.18" }
+no-default-feature = true
+
+[environments.lint.tasks]
+lint = "ruff check src pipeline"
+lint-fix = "ruff check --fix src pipeline"
+fmt = "ruff format src pipeline"
+fmt-check = "ruff format --check src pipeline"
+typecheck = "ty check"
+check = { depends-on = ["lint", "fmt-check", "typecheck"] }

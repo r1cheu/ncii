@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ncii"
+version = "0.1.0"
+requires-python = ">=3.14"
+authors = [{ name = "r1cheu", email = "chenrulei@cemps.ac.cn" }]
+
+[tool.ruff]
+src = ["src"]
+target-version = "py314"
+line-length = 88
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ty.environment]
+python = ".pixi/envs/default"
+python-version = "3.14"
+
+[tool.ty.src]
+include = ["src", "pipeline"]
