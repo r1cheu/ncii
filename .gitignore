@@ -3,3 +3,5 @@
 !.pixi/config.toml
 __pycache__/
 .doit.db*
+results/
+data/

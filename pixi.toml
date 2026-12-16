@@ -6,6 +6,7 @@ platforms = ['linux-64']
 version = "0.1.0"
 
 [tasks]
+var-decomp = "doit -f pipeline/variance_decomposition/dodo.py -d ."
 
 [dependencies]
 gelexy = ">=0.2.2,<0.3"
