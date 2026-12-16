@@ -8,16 +8,17 @@ from doit.tools import create_folder
 
 from ncii import tasks
 
+TAG: str = "WA"
 ROOT_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT_DIR / "data"
-OUT_DIR = ROOT_DIR / "results/variance_decomposition"
+OUT_DIR = ROOT_DIR / "results/variance_decomposition" / TAG
 
 TOTAL_CORES: int = 24
-WORKERS: int = 4
-THREADS: int = max(1, TOTAL_CORES // WORKERS)
+THREADS: int = 6
+WORKERS: int = max(1, TOTAL_CORES // THREADS)
 
 DOIT_CONFIG = {
-    "dep_file": str(ROOT_DIR / ".doit.db.var_decomp"),
+    "dep_file": str(ROOT_DIR / f".doit.db.var_decomp.{TAG}"),
     "num_process": WORKERS,
     "par_type": "thread",
 }
@@ -29,7 +30,7 @@ SAMPLE_LIST: Path | str = (
 )
 
 MIN_GENO_COUNT: int = 10
-HET: bool | None = True
+HET: bool = True
 PCA: int | None = 5
 RIDGE: Path | str | None = DATA_DIR / "songjiang2025_ridge.tsv"
 

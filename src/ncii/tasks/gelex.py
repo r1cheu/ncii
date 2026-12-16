@@ -54,13 +54,15 @@ def grm(
 
 
 def _reml_deps(
-    grm_prefix: Path | str,
+    grm_prefix: Path | str | None,
     phenotype: Path | str,
     het: Path | str | None = None,
     pca: Path | str | None = None,
     ridge: Path | str | None = None,
 ) -> list[Path]:
-    deps: list[Path] = [*grm_path(grm_prefix), Path(phenotype)]
+    deps: list[Path] = [Path(phenotype)]
+    if grm_prefix is not None:
+        deps.extend(grm_path(grm_prefix))
     if pca is not None:
         deps.append(Path(pca))
     if het is not None:
@@ -71,21 +73,19 @@ def _reml_deps(
 
 
 def reml_cmd(
-    grm_prefix: Path | str,
     phenotype: Path | str,
     output_prefix: Path | str,
+    grm_prefix: Path | str | None = None,
     het: Path | str | None = None,
     pca: Path | str | None = None,
     ridge: Path | str | None = None,
-    model: Model = "A+D",
+    model: Model | None = None,
     transform: str | None = "iint",
     tol: str | None = "1e-4",
     threads: int = 12,
     fix_varcmp: Mapping[str, float] | None = None,
 ) -> list[str]:
     """Build the gelex reml command shared by reml and profile_ci tasks."""
-    a = f"{grm_prefix}.A:g"
-    d = f"{grm_prefix}.D:g"
     cmd = [
         "gelex",
         "reml",
@@ -94,43 +94,46 @@ def reml_cmd(
         "--out",
         str(output_prefix),
     ]
-    match model:
-        case "A+D":
-            cmd.extend(["--random", a, "--random", d])
-        case "AA":
-            cmd.extend(
-                [
-                    "--random",
-                    a,
-                    "--random",
-                    d,
-                    "--interaction",
-                    "AA",
-                    a,
-                    a,
-                ]
-            )
-        case "Full":
-            cmd.extend(
-                [
-                    "--random",
-                    a,
-                    "--random",
-                    d,
-                    "--interaction",
-                    "AA",
-                    a,
-                    a,
-                    "--interaction",
-                    "AD",
-                    a,
-                    d,
-                    "--interaction",
-                    "DD",
-                    d,
-                    d,
-                ]
-            )
+    if grm_prefix is not None:
+        a = f"{grm_prefix}.A:g"
+        d = f"{grm_prefix}.D:g"
+        match model:
+            case "A+D":
+                cmd.extend(["--random", a, "--random", d])
+            case "AA":
+                cmd.extend(
+                    [
+                        "--random",
+                        a,
+                        "--random",
+                        d,
+                        "--interaction",
+                        "AA",
+                        a,
+                        a,
+                    ]
+                )
+            case "Full":
+                cmd.extend(
+                    [
+                        "--random",
+                        a,
+                        "--random",
+                        d,
+                        "--interaction",
+                        "AA",
+                        a,
+                        a,
+                        "--interaction",
+                        "AD",
+                        a,
+                        d,
+                        "--interaction",
+                        "DD",
+                        d,
+                        d,
+                    ]
+                )
     if pca is not None:
         cmd.extend(["--fixed", f"{pca}:q"])
     if het is not None:
@@ -149,9 +152,9 @@ def reml_cmd(
 
 
 def reml(
-    grm_prefix: Path | str,
     phenotype: Path | str,
     output_prefix: Path | str,
+    grm_prefix: Path | str | None = None,
     het: Path | str | None = None,
     pca: Path | str | None = None,
     ridge: Path | str | None = None,
