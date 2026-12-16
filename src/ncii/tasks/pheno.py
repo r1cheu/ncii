@@ -1,0 +1,100 @@
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+from doit.tools import create_folder
+
+
+def intersect_sample(
+    sample: Path | str,
+    phenotype: Path | str,
+    bfile: Path | str,
+    output: Path | str,
+) -> dict[str, Any]:
+    """Build a doit task dict intersecting sample list, phenotype, and PLINK .fam."""
+    sample_path = Path(sample)
+    pheno_path = Path(phenotype)
+    fam_path = Path(f"{bfile}.fam")
+    out = Path(output)
+
+    def _run() -> None:
+        fam = pd.read_csv(
+            fam_path,
+            sep=r"\s+",
+            header=None,
+            usecols=[0, 1],
+            names=["FID", "IID"],
+            dtype=str,
+        ).drop_duplicates(subset=["FID", "IID"])
+        sample_list = pd.read_table(
+            sample_path,
+            usecols=[0, 1],
+            header=0,
+            dtype=str,
+        )
+        sample_list.columns = ["FID", "IID"]
+        sample_list = sample_list.dropna().drop_duplicates(subset=["FID", "IID"])
+        pheno_df = pd.read_table(
+            pheno_path,
+            usecols=[0, 1, 2],
+            header=0,
+            dtype={0: str, 1: str},
+        )
+        pheno_df.columns = ["FID", "IID", "pheno"]
+        pheno_df = pheno_df.dropna().drop_duplicates(subset=["FID", "IID"])[
+            ["FID", "IID"]
+        ]
+        common = fam.merge(sample_list, on=["FID", "IID"], how="inner").merge(
+            pheno_df, on=["FID", "IID"], how="inner"
+        )
+        common.to_csv(out, sep="\t", index=False)
+
+    return {
+        "file_dep": [sample_path, pheno_path, fam_path],
+        "targets": [out],
+        "actions": [
+            (create_folder, [out.parent]),
+            _run,
+        ],
+        "clean": True,
+    }
+
+
+def remove_outlier(
+    path: Path | str,
+    col: int,
+    output: Path | str,
+) -> dict[str, Any]:
+    """Remove phenotype outliers outside [Q1 - 3*IQR, Q3 + 3*IQR]."""
+    pheno_path = Path(path)
+    out = Path(output)
+
+    def _run() -> None:
+        df = pd.read_table(
+            pheno_path,
+            usecols=[0, 1, col + 2],
+            dtype={0: str, 1: str},
+        )
+        trait_col = str(df.columns[2])
+        df.columns = ["FID", "IID", trait_col]
+        df[trait_col] = pd.to_numeric(df[trait_col], errors="coerce")
+        df = df.dropna()
+        if not df.empty:
+            q1 = df[trait_col].quantile(0.25)
+            q3 = df[trait_col].quantile(0.75)
+            iqr = q3 - q1
+            if iqr > 0:
+                lower = q1 - 3 * iqr
+                upper = q3 + 3 * iqr
+                df = df[df[trait_col].between(lower, upper)]
+        df.to_csv(out, sep="\t", index=False)
+
+    return {
+        "file_dep": [pheno_path],
+        "targets": [out],
+        "actions": [
+            (create_folder, [out.parent]),
+            _run,
+        ],
+        "clean": True,
+    }
