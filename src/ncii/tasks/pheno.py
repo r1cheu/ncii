@@ -10,6 +10,7 @@ def intersect_sample(
     phenotype: Path | str,
     bfile: Path | str,
     output: Path | str,
+    col: int = 0,
 ) -> dict[str, Any]:
     """Build a doit task dict intersecting sample list, phenotype, and PLINK .fam."""
     sample_path = Path(sample)
@@ -36,11 +37,12 @@ def intersect_sample(
         sample_list = sample_list.dropna().drop_duplicates(subset=["FID", "IID"])
         pheno_df = pd.read_table(
             pheno_path,
-            usecols=[0, 1, 2],
+            usecols=[0, 1, col + 2],
             header=0,
             dtype={0: str, 1: str},
         )
         pheno_df.columns = ["FID", "IID", "pheno"]
+        pheno_df["pheno"] = pd.to_numeric(pheno_df["pheno"], errors="coerce")
         pheno_df = pheno_df.dropna().drop_duplicates(subset=["FID", "IID"])[
             ["FID", "IID"]
         ]
@@ -64,10 +66,16 @@ def remove_outlier(
     path: Path | str,
     col: int,
     output: Path | str,
+    sample: Path | str | None = None,
 ) -> dict[str, Any]:
     """Remove phenotype outliers outside [Q1 - 3*IQR, Q3 + 3*IQR]."""
     pheno_path = Path(path)
     out = Path(output)
+    file_dep = [pheno_path]
+    sample_path: Path | None = None
+    if sample is not None:
+        sample_path = Path(sample)
+        file_dep.append(sample_path)
 
     def _run() -> None:
         df = pd.read_table(
@@ -79,6 +87,16 @@ def remove_outlier(
         df.columns = ["FID", "IID", trait_col]
         df[trait_col] = pd.to_numeric(df[trait_col], errors="coerce")
         df = df.dropna()
+        if sample_path is not None:
+            keep = pd.read_table(
+                sample_path,
+                usecols=[0, 1],
+                header=0,
+                dtype=str,
+            )
+            keep.columns = ["FID", "IID"]
+            keep = keep.dropna().drop_duplicates(subset=["FID", "IID"])
+            df = df.merge(keep, on=["FID", "IID"], how="inner")
         if not df.empty:
             q1 = df[trait_col].quantile(0.25)
             q3 = df[trait_col].quantile(0.75)
@@ -90,7 +108,7 @@ def remove_outlier(
         df.to_csv(out, sep="\t", index=False)
 
     return {
-        "file_dep": [pheno_path],
+        "file_dep": file_dep,
         "targets": [out],
         "actions": [
             (create_folder, [out.parent]),

@@ -83,25 +83,31 @@ def _trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
-def task_remove_outlier() -> Iterator[dict[str, Any]]:
-    for trait, col in TRAITS.items():
-        d = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **tasks.remove_outlier(PHENOTYPE, col, d / "pheno.tsv"),
-        }
-
-
 def task_intersect_sample() -> Iterator[dict[str, Any]]:
-    for trait in TRAITS:
+    for trait, col in TRAITS.items():
         d = _trait_dir(trait)
         yield {
             "name": trait,
             **tasks.intersect_sample(
                 SAMPLE_LIST,
-                d / "pheno.tsv",
+                PHENOTYPE,
                 BFILE,
                 d / "sample.tsv",
+                col=col,
+            ),
+        }
+
+
+def task_remove_outlier() -> Iterator[dict[str, Any]]:
+    for trait, col in TRAITS.items():
+        d = _trait_dir(trait)
+        yield {
+            "name": trait,
+            **tasks.remove_outlier(
+                PHENOTYPE,
+                col,
+                d / "pheno.tsv",
+                sample=d / "sample.tsv",
             ),
         }
 
