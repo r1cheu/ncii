@@ -3,6 +3,7 @@ from typing import Any
 
 import pandas as pd
 from doit.tools import create_folder
+from scipy.stats import median_abs_deviation
 
 
 def intersect_sample(
@@ -68,7 +69,7 @@ def remove_outlier(
     output: Path | str,
     sample: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Remove phenotype outliers outside [Q1 - 3*IQR, Q3 + 3*IQR]."""
+    """Remove phenotype outliers outside median +/- 4 normal-scaled MAD."""
     pheno_path = Path(path)
     out = Path(output)
     file_dep = [pheno_path]
@@ -98,12 +99,11 @@ def remove_outlier(
             keep = keep.dropna().drop_duplicates(subset=["FID", "IID"])
             df = df.merge(keep, on=["FID", "IID"], how="inner")
         if not df.empty:
-            q1 = df[trait_col].quantile(0.25)
-            q3 = df[trait_col].quantile(0.75)
-            iqr = q3 - q1
-            if iqr > 0:
-                lower = q1 - 3 * iqr
-                upper = q3 + 3 * iqr
+            med = float(df[trait_col].median())
+            mad = float(median_abs_deviation(df[trait_col], scale="normal"))
+            if mad > 0:
+                lower = med - 4.0 * mad
+                upper = med + 4.0 * mad
                 df = df[df[trait_col].between(lower, upper)]
         df.to_csv(out, sep="\t", index=False)
 

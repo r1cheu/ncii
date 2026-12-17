@@ -1,10 +1,13 @@
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import gelexy
 import numpy as np
 import pandas as pd
 from bed_reader import open_bed
 from doit.tools import create_folder
+from scipy.linalg import qr
 
 
 def bfile_path(prefix: Path | str) -> list[Path]:
@@ -221,6 +224,7 @@ def het(bfile: Path | str, output_prefix: Path | str) -> dict[str, Any]:
                 out=np.full(n_samples, np.nan, dtype=np.float64),
                 where=obs_count > 0,
             )
+            het_rate -= het_rate.mean()
             df = pd.DataFrame({"FID": bed.fid, "IID": bed.iid, "het": het_rate})
         df.to_csv(out_file, sep="\t", index=False)
 
@@ -229,6 +233,141 @@ def het(bfile: Path | str, output_prefix: Path | str) -> dict[str, Any]:
         "targets": [out_file],
         "actions": [
             (create_folder, [out_file.parent]),
+            _run,
+        ],
+        "clean": True,
+    }
+
+
+def clump(
+    bfile: Path | str,
+    assocs: Sequence[Path | str],
+    output_prefix: Path | str,
+    threads: int = 12,
+) -> dict[str, Any]:
+    """Build a doit task dict for LD clumping via plink2."""
+    assoc_paths = [Path(a) for a in assocs]
+    out = Path(output_prefix)
+    out_file = Path(f"{out}.clumps")
+    cmd = [
+        "plink2",
+        "--bfile",
+        str(bfile),
+        "--clump",
+        ",".join(str(a) for a in assoc_paths),
+        "--clump-p-field",
+        "P_AD",
+        "--clump-p1",
+        "1e-6",
+        "--clump-p2",
+        "1e-4",
+        "--clump-r2",
+        "0.2",
+        "--clump-kb",
+        "2000",
+        "--threads",
+        str(threads),
+        "--out",
+        str(out),
+    ]
+    return {
+        "file_dep": [*bfile_path(bfile), *assoc_paths],
+        "targets": [out_file],
+        "actions": [
+            (create_folder, [out_file.parent]),
+            cmd,
+        ],
+        "clean": True,
+    }
+
+
+def _qr_filter_snps(mat_a: np.ndarray, mat_d: np.ndarray) -> list[int]:
+    kept = list(range(mat_a.shape[1]))
+    while kept:
+        x = np.hstack([mat_a[:, kept], mat_d[:, kept]])
+        r, piv = qr(x, mode="r", pivoting=True)
+        diag = np.abs(np.diag(r))
+        if diag.size == 0 or diag[0] == 0.0:
+            return []
+        tol = max(x.shape) * np.finfo(np.float64).eps * diag[0]
+        rank = int(np.sum(diag > tol))
+        if rank == x.shape[1]:
+            break
+        kept.pop(int(piv[-1]) % len(kept))
+    return kept
+
+
+def encode_snp_to_tsv(
+    clump: Path | str,
+    bfile: Path | str,
+    output_prefix: Path | str,
+    sample: Path | str | None = None,
+) -> dict[str, Any]:
+    """Encode clumped SNPs with gelexy NC (AD), save LUT, and QR-filter whole SNPs."""
+    clump_path = Path(clump)
+    bed_path = Path(f"{bfile}.bed")
+    out = Path(output_prefix)
+    tsv_path = Path(f"{out}.tsv")
+    lut_path = Path(f"{out}.lut")
+    file_dep = [clump_path, *bfile_path(bfile)]
+    sample_path = Path(sample) if sample is not None else None
+    if sample_path is not None:
+        file_dep.append(sample_path)
+
+    def _run() -> None:
+        snp_ids = pd.read_table(clump_path, usecols=["ID"], dtype=str)["ID"].tolist()
+        with open_bed(bed_path) as bed:
+            if sample_path is not None:
+                sample_df = pd.read_table(
+                    sample_path, usecols=[0, 1], header=0, dtype=str
+                )
+                keep = set(zip(sample_df.iloc[:, 0], sample_df.iloc[:, 1], strict=True))
+                sample_idx: np.ndarray | slice = np.array(
+                    [
+                        i
+                        for i, pair in enumerate(zip(bed.fid, bed.iid, strict=True))
+                        if pair in keep
+                    ],
+                    dtype=np.intp,
+                )
+                fids = bed.fid[sample_idx]
+                iids = bed.iid[sample_idx]
+            else:
+                sample_idx = slice(None)
+                fids = bed.fid
+                iids = bed.iid
+
+            sid_to_idx = {sid: i for i, sid in enumerate(bed.sid)}
+            snp_idx = np.array([sid_to_idx[s] for s in snp_ids], dtype=np.intp)
+            dosages = bed.read((sample_idx, snp_idx), dtype="float64")
+
+        option = gelexy.EncodingOption(
+            parameterization=gelexy.Parameterization.Statistical,
+            frequencies=gelexy.GenotypeFrequencies.Observed,
+            scaling=gelexy.Scaling.Center,
+        )
+        encoded = gelexy.encode(
+            dosages,
+            gelexy.GeneticMode.A | gelexy.GeneticMode.D,
+            option,
+            save_lut=lut_path,
+        )
+        mat_a = encoded[gelexy.GeneticMode.A]
+        mat_d = encoded[gelexy.GeneticMode.D]
+        kept = _qr_filter_snps(mat_a, mat_d)
+
+        data: dict[str, Any] = {"FID": fids, "IID": iids}
+        for idx in kept:
+            data[f"A_{snp_ids[idx]}"] = mat_a[:, idx]
+        for idx in kept:
+            data[f"D_{snp_ids[idx]}"] = mat_d[:, idx]
+        pd.DataFrame(data).to_csv(tsv_path, sep="\t", index=False)
+
+    return {
+        "file_dep": file_dep,
+        "targets": [tsv_path, lut_path],
+        "actions": [
+            (create_folder, [out.parent]),
             _run,
         ],
         "clean": True,

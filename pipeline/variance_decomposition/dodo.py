@@ -163,7 +163,7 @@ def task_het() -> Iterator[dict[str, Any]]:
         d = _trait_dir(trait)
         yield {
             "name": trait,
-            **tasks.het(d / "pruned", d / "het"),
+            **tasks.het(d / "filtered", d / "het"),
         }
 
 
