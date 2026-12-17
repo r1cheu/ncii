@@ -56,6 +56,7 @@ def grm(
 def _reml_deps(
     grm_prefix: Path | str | None,
     phenotype: Path | str,
+    qtl: Path | str | None = None,
     het: Path | str | None = None,
     pca: Path | str | None = None,
     ridge: Path | str | None = None,
@@ -63,6 +64,8 @@ def _reml_deps(
     deps: list[Path] = [Path(phenotype)]
     if grm_prefix is not None:
         deps.extend(grm_path(grm_prefix))
+    if qtl is not None:
+        deps.append(Path(qtl))
     if pca is not None:
         deps.append(Path(pca))
     if het is not None:
@@ -76,6 +79,7 @@ def reml_cmd(
     phenotype: Path | str,
     output_prefix: Path | str,
     grm_prefix: Path | str | None = None,
+    qtl: Path | str | None = None,
     het: Path | str | None = None,
     pca: Path | str | None = None,
     ridge: Path | str | None = None,
@@ -95,6 +99,8 @@ def reml_cmd(
         str(output_prefix),
     ]
     if grm_prefix is not None:
+        if model is None:
+            raise ValueError("model is required when grm_prefix is provided")
         a = f"{grm_prefix}.A:g"
         d = f"{grm_prefix}.D:g"
         match model:
@@ -134,6 +140,10 @@ def reml_cmd(
                         d,
                     ]
                 )
+            case _:
+                raise ValueError(f"Unknown model: {model!r}")
+    if qtl is not None:
+        cmd.extend(["--fixed", f"{qtl}:q"])
     if pca is not None:
         cmd.extend(["--fixed", f"{pca}:q"])
     if het is not None:
@@ -155,6 +165,7 @@ def reml(
     phenotype: Path | str,
     output_prefix: Path | str,
     grm_prefix: Path | str | None = None,
+    qtl: Path | str | None = None,
     het: Path | str | None = None,
     pca: Path | str | None = None,
     ridge: Path | str | None = None,
@@ -169,6 +180,7 @@ def reml(
         grm_prefix=grm_prefix,
         phenotype=phenotype,
         output_prefix=out,
+        qtl=qtl,
         het=het,
         pca=pca,
         ridge=ridge,
@@ -178,7 +190,9 @@ def reml(
         threads=threads,
     )
     return {
-        "file_dep": _reml_deps(grm_prefix, phenotype, het=het, pca=pca, ridge=ridge),
+        "file_dep": _reml_deps(
+            grm_prefix, phenotype, qtl=qtl, het=het, pca=pca, ridge=ridge
+        ),
         "targets": [Path(f"{out}.summary")],
         "actions": [
             (create_folder, [out.parent]),
@@ -231,6 +245,7 @@ def profile_ci(
                         grm_prefix=grm_prefix,
                         phenotype=phenotype,
                         output_prefix=eval_prefix,
+                        qtl=None,
                         het=het,
                         pca=pca,
                         ridge=ridge,
@@ -280,7 +295,7 @@ def profile_ci(
     return {
         "file_dep": [
             summary_path,
-            *_reml_deps(grm_prefix, phenotype, het=het, pca=pca, ridge=ridge),
+            *_reml_deps(grm_prefix, phenotype, qtl=None, het=het, pca=pca, ridge=ridge),
         ],
         "targets": [ci_path, points_path],
         "actions": [

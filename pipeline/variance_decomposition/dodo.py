@@ -92,7 +92,7 @@ def task_intersect_sample() -> Iterator[dict[str, Any]]:
                 SAMPLE_LIST,
                 PHENOTYPE,
                 BFILE,
-                d / "sample.tsv",
+                d / "sample.raw.tsv",
                 col=col,
             ),
         }
@@ -107,7 +107,8 @@ def task_remove_outlier() -> Iterator[dict[str, Any]]:
                 PHENOTYPE,
                 col,
                 d / "pheno.tsv",
-                sample=d / "sample.tsv",
+                sample=d / "sample.raw.tsv",
+                sample_output=d / "sample.tsv",
             ),
         }
 

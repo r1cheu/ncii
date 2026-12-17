@@ -7,6 +7,7 @@ from ncii.tasks.genotype import (
     het,
     ld_prune,
     pca,
+    predict,
 )
 from ncii.tasks.pheno import intersect_sample, remove_outlier
 
@@ -22,6 +23,7 @@ __all__ = [
     "intersect_sample",
     "ld_prune",
     "pca",
+    "predict",
     "profile_ci",
     "reml",
     "reml_cmd",

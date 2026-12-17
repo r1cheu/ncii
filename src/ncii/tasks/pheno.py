@@ -68,15 +68,23 @@ def remove_outlier(
     col: int,
     output: Path | str,
     sample: Path | str | None = None,
+    sample_output: Path | str | None = None,
 ) -> dict[str, Any]:
     """Remove phenotype outliers outside median +/- 4 normal-scaled MAD."""
     pheno_path = Path(path)
     out = Path(output)
     file_dep = [pheno_path]
+    targets = [out]
     sample_path: Path | None = None
     if sample is not None:
         sample_path = Path(sample)
         file_dep.append(sample_path)
+    sample_out: Path | None = None
+    if sample_output is not None:
+        sample_out = Path(sample_output)
+        if sample_path is not None and sample_path.resolve() == sample_out.resolve():
+            raise ValueError("sample_output must differ from sample")
+        targets.append(sample_out)
 
     def _run() -> None:
         df = pd.read_table(
@@ -106,13 +114,19 @@ def remove_outlier(
                 upper = med + 4.0 * mad
                 df = df[df[trait_col].between(lower, upper)]
         df.to_csv(out, sep="\t", index=False)
+        if sample_out is not None:
+            df[["FID", "IID"]].drop_duplicates(subset=["FID", "IID"]).to_csv(
+                sample_out, sep="\t", index=False
+            )
+
+    actions: list[Any] = [(create_folder, [out.parent])]
+    if sample_out is not None and sample_out.parent != out.parent:
+        actions.append((create_folder, [sample_out.parent]))
+    actions.append(_run)
 
     return {
         "file_dep": file_dep,
-        "targets": [out],
-        "actions": [
-            (create_folder, [out.parent]),
-            _run,
-        ],
+        "targets": targets,
+        "actions": actions,
         "clean": True,
     }
