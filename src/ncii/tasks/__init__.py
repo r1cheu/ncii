@@ -1,21 +1,29 @@
-from ncii.tasks.gelex import Model, grm, grm_path, profile_ci, reml, reml_cmd
+from ncii.tasks.gelex import (
+    Model,
+    grm,
+    grm_path,
+    profile_ci,
+    reml,
+    reml_cmd,
+    reml_path,
+)
 from ncii.tasks.genotype import (
     bfile_path,
     clump,
-    encode_snp_to_tsv,
     filter_geno_count,
     het,
     ld_prune,
     pca,
-    predict,
 )
 from ncii.tasks.pheno import intersect_sample, remove_outlier
+from ncii.tasks.prep import prep_tasks
+from ncii.tasks.qtl import encode_qtl, predict_qtl
 
 __all__ = [
     "Model",
     "bfile_path",
     "clump",
-    "encode_snp_to_tsv",
+    "encode_qtl",
     "filter_geno_count",
     "grm",
     "grm_path",
@@ -23,9 +31,11 @@ __all__ = [
     "intersect_sample",
     "ld_prune",
     "pca",
-    "predict",
+    "predict_qtl",
+    "prep_tasks",
     "profile_ci",
     "reml",
     "reml_cmd",
+    "reml_path",
     "remove_outlier",
 ]

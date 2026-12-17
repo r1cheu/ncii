@@ -1,6 +1,6 @@
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,6 +20,10 @@ def grm_path(prefix: Path | str) -> list[Path]:
         for effect in ("A", "D")
         for ext in ("bin", "id")
     ]
+
+
+def reml_path(prefix: Path | str) -> list[Path]:
+    return [Path(f"{prefix}.summary"), Path(f"{prefix}.vc.cor")]
 
 
 def grm(
@@ -54,36 +58,27 @@ def grm(
 
 
 def _reml_deps(
-    grm_prefix: Path | str | None,
     phenotype: Path | str,
-    qtl: Path | str | None = None,
-    het: Path | str | None = None,
-    pca: Path | str | None = None,
-    ridge: Path | str | None = None,
+    *,
+    grm: tuple[Path | str, Model] | None = None,
+    fixed: Sequence[Path | str] = (),
+    random_discrete: Sequence[Path | str] = (),
 ) -> list[Path]:
     deps: list[Path] = [Path(phenotype)]
-    if grm_prefix is not None:
-        deps.extend(grm_path(grm_prefix))
-    if qtl is not None:
-        deps.append(Path(qtl))
-    if pca is not None:
-        deps.append(Path(pca))
-    if het is not None:
-        deps.append(Path(het))
-    if ridge is not None:
-        deps.append(Path(ridge))
+    if grm is not None:
+        deps.extend(grm_path(grm[0]))
+    deps.extend(Path(p) for p in fixed)
+    deps.extend(Path(p) for p in random_discrete)
     return deps
 
 
 def reml_cmd(
     phenotype: Path | str,
     output_prefix: Path | str,
-    grm_prefix: Path | str | None = None,
-    qtl: Path | str | None = None,
-    het: Path | str | None = None,
-    pca: Path | str | None = None,
-    ridge: Path | str | None = None,
-    model: Model | None = None,
+    *,
+    grm: tuple[Path | str, Model] | None = None,
+    fixed: Sequence[Path | str] = (),
+    random_discrete: Sequence[Path | str] = (),
     transform: str | None = "iint",
     tol: str | None = "1e-4",
     threads: int = 12,
@@ -98,9 +93,8 @@ def reml_cmd(
         "--out",
         str(output_prefix),
     ]
-    if grm_prefix is not None:
-        if model is None:
-            raise ValueError("model is required when grm_prefix is provided")
+    if grm is not None:
+        grm_prefix, model = grm
         a = f"{grm_prefix}.A:g"
         d = f"{grm_prefix}.D:g"
         match model:
@@ -142,14 +136,10 @@ def reml_cmd(
                 )
             case _:
                 raise ValueError(f"Unknown model: {model!r}")
-    if qtl is not None:
-        cmd.extend(["--fixed", f"{qtl}:q"])
-    if pca is not None:
-        cmd.extend(["--fixed", f"{pca}:q"])
-    if het is not None:
-        cmd.extend(["--fixed", f"{het}:q"])
-    if ridge is not None:
-        cmd.extend(["--random", f"{ridge}:d"])
+    for covar in fixed:
+        cmd.extend(["--fixed", f"{covar}:q"])
+    for effect in random_discrete:
+        cmd.extend(["--random", f"{effect}:d"])
     if transform is not None:
         cmd.extend(["--transform", transform])
     if tol is not None:
@@ -164,12 +154,10 @@ def reml_cmd(
 def reml(
     phenotype: Path | str,
     output_prefix: Path | str,
-    grm_prefix: Path | str | None = None,
-    qtl: Path | str | None = None,
-    het: Path | str | None = None,
-    pca: Path | str | None = None,
-    ridge: Path | str | None = None,
-    model: Model = "A+D",
+    *,
+    grm: tuple[Path | str, Model] | None = None,
+    fixed: Sequence[Path | str] = (),
+    random_discrete: Sequence[Path | str] = (),
     transform: str | None = "iint",
     tol: str | None = "1e-4",
     threads: int = 12,
@@ -177,23 +165,23 @@ def reml(
     """Build a doit task dict for running gelex REML."""
     out = Path(output_prefix)
     cmd = reml_cmd(
-        grm_prefix=grm_prefix,
         phenotype=phenotype,
         output_prefix=out,
-        qtl=qtl,
-        het=het,
-        pca=pca,
-        ridge=ridge,
-        model=model,
+        grm=grm,
+        fixed=fixed,
+        random_discrete=random_discrete,
         transform=transform,
         tol=tol,
         threads=threads,
     )
     return {
         "file_dep": _reml_deps(
-            grm_prefix, phenotype, qtl=qtl, het=het, pca=pca, ridge=ridge
+            phenotype,
+            grm=grm,
+            fixed=fixed,
+            random_discrete=random_discrete,
         ),
-        "targets": [Path(f"{out}.summary")],
+        "targets": reml_path(out),
         "actions": [
             (create_folder, [out.parent]),
             cmd,
@@ -204,14 +192,13 @@ def reml(
 
 def profile_ci(
     summary: Path | str,
-    grm_prefix: Path | str,
+    grm: tuple[Path | str, Model],
     phenotype: Path | str,
     output_prefix: Path | str,
     trait: str,
-    het: Path | str | None = None,
-    pca: Path | str | None = None,
-    ridge: Path | str | None = None,
-    model: Model = "A+D",
+    *,
+    fixed: Sequence[Path | str] = (),
+    random_discrete: Sequence[Path | str] = (),
     transform: str | None = "iint",
     tol: str | None = "1e-4",
     threads: int = 12,
@@ -242,14 +229,11 @@ def profile_ci(
                     suffix = "zero" if variance_value == 0.0 else "eval"
                     eval_prefix = scratch_dir / f"{comp_name}_{suffix}"
                     cmd = reml_cmd(
-                        grm_prefix=grm_prefix,
                         phenotype=phenotype,
                         output_prefix=eval_prefix,
-                        qtl=None,
-                        het=het,
-                        pca=pca,
-                        ridge=ridge,
-                        model=model,
+                        grm=grm,
+                        fixed=fixed,
+                        random_discrete=random_discrete,
                         transform=transform,
                         tol=tol,
                         threads=threads,
@@ -295,7 +279,12 @@ def profile_ci(
     return {
         "file_dep": [
             summary_path,
-            *_reml_deps(grm_prefix, phenotype, qtl=None, het=het, pca=pca, ridge=ridge),
+            *_reml_deps(
+                phenotype,
+                grm=grm,
+                fixed=fixed,
+                random_discrete=random_discrete,
+            ),
         ],
         "targets": [ci_path, points_path],
         "actions": [

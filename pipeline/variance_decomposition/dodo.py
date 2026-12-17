@@ -23,18 +23,16 @@ DOIT_CONFIG = {
     "par_type": "thread",
 }
 
-PHENOTYPE: Path | str = DATA_DIR / "sh_f1_restorer_new_replaced.phen"
-BFILE: Path | str = DATA_DIR / "v8223_gs3_filled_xian_subset"
-SAMPLE_LIST: Path | str = (
-    DATA_DIR / "WA_pedigree_confirmed_drop_unrestoring_hybrid.list"
-)
+PHENOTYPE = DATA_DIR / "sh_f1_restorer_new_replaced.phen"
+BFILE = DATA_DIR / "v8223_gs3_filled_xian_subset"
+SAMPLE_LIST = DATA_DIR / "WA_pedigree_confirmed_drop_unrestoring_hybrid.list"
 
 MIN_GENO_COUNT: int = 10
 HET: bool = True
 PCA: int | None = 5
-RIDGE: Path | str | None = DATA_DIR / "songjiang2025_ridge.tsv"
+RIDGE: Path | None = DATA_DIR / "songjiang2025_ridge.tsv"
 
-MODELS = ("A+D", "AA", "Full")
+MODELS: tuple[tasks.Model, ...] = ("A+D", "AA", "Full")
 
 TRAITS: dict[str, int] = {
     "PlantHeight": 0,
@@ -83,58 +81,27 @@ def _trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
-def task_intersect_sample() -> Iterator[dict[str, Any]]:
-    for trait, col in TRAITS.items():
-        d = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **tasks.intersect_sample(
-                SAMPLE_LIST,
-                PHENOTYPE,
-                BFILE,
-                d / "sample.raw.tsv",
-                col=col,
-            ),
-        }
+def _fixed_covariates(d: Path) -> list[Path]:
+    covars: list[Path] = []
+    if PCA:
+        covars.append(d / "pca.eigenvec")
+    if HET:
+        covars.append(d / "het.het")
+    return covars
 
 
-def task_remove_outlier() -> Iterator[dict[str, Any]]:
-    for trait, col in TRAITS.items():
-        d = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **tasks.remove_outlier(
-                PHENOTYPE,
-                col,
-                d / "pheno.tsv",
-                sample=d / "sample.raw.tsv",
-                sample_output=d / "sample.tsv",
-            ),
-        }
-
-
-def task_filter_geno_count() -> Iterator[dict[str, Any]]:
-    for trait in TRAITS:
-        d = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **tasks.filter_geno_count(
-                BFILE,
-                d / "filtered",
-                sample=d / "sample.tsv",
-                min_count=MIN_GENO_COUNT,
-                threads=THREADS,
-            ),
-        }
-
-
-def task_ld_prune() -> Iterator[dict[str, Any]]:
-    for trait in TRAITS:
-        d = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **tasks.ld_prune(d / "filtered", d / "pruned", threads=THREADS),
-        }
+def task_prep() -> Iterator[dict[str, Any]]:
+    yield from tasks.prep_tasks(
+        traits=TRAITS,
+        out_dir=OUT_DIR,
+        sample_list=SAMPLE_LIST,
+        phenotype=PHENOTYPE,
+        bfile=BFILE,
+        min_geno_count=MIN_GENO_COUNT,
+        num_pc=PCA,
+        include_het=HET,
+        threads=THREADS,
+    )
 
 
 def task_grm() -> Iterator[dict[str, Any]]:
@@ -146,67 +113,41 @@ def task_grm() -> Iterator[dict[str, Any]]:
         }
 
 
-def task_pca() -> Iterator[dict[str, Any]]:
-    if not PCA:
-        return
-    for trait in TRAITS:
-        d = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **tasks.pca(d / "pruned", d / "pca", num_pc=PCA, threads=THREADS),
-        }
-
-
-def task_het() -> Iterator[dict[str, Any]]:
-    if not HET:
-        return
-    for trait in TRAITS:
-        d = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **tasks.het(d / "filtered", d / "het"),
-        }
-
-
 def task_reml() -> Iterator[dict[str, Any]]:
+    random_discrete = (RIDGE,) if RIDGE is not None else ()
     for trait in TRAITS:
         d = _trait_dir(trait)
-        het_path = d / "het.het" if HET else None
-        pca_path = d / "pca.eigenvec" if PCA else None
+        fixed = _fixed_covariates(d)
         for model in MODELS:
             yield {
                 "name": f"{trait}_{model}",
                 **tasks.reml(
-                    grm_prefix=d / "grm",
                     phenotype=d / "pheno.tsv",
                     output_prefix=d / f"reml_{model}",
-                    het=het_path,
-                    pca=pca_path,
-                    ridge=RIDGE,
-                    model=model,
+                    grm=(d / "grm", model),
+                    fixed=fixed,
+                    random_discrete=random_discrete,
                     threads=THREADS,
                 ),
             }
 
 
 def task_profile_ci() -> Iterator[dict[str, Any]]:
+    random_discrete = (RIDGE,) if RIDGE is not None else ()
     for trait in TRAITS:
         d = _trait_dir(trait)
-        het_path = d / "het.het" if HET else None
-        pca_path = d / "pca.eigenvec" if PCA else None
+        fixed = _fixed_covariates(d)
         for model in MODELS:
             yield {
                 "name": f"{trait}_{model}",
                 **tasks.profile_ci(
                     summary=d / f"reml_{model}.summary",
-                    grm_prefix=d / "grm",
+                    grm=(d / "grm", model),
                     phenotype=d / "pheno.tsv",
                     output_prefix=d / f"profile_{model}",
                     trait=trait,
-                    het=het_path,
-                    pca=pca_path,
-                    ridge=RIDGE,
-                    model=model,
+                    fixed=fixed,
+                    random_discrete=random_discrete,
                     threads=THREADS,
                 ),
             }

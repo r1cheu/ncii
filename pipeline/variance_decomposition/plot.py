@@ -639,11 +639,11 @@ def collinearity(
     out = Path(output_prefix)
     spec = MODEL_SPECS[model]
 
+    vc_cor_paths = [p.with_suffix(".vc.cor") for p in summaries]
+
     def _run() -> None:
         cosine = _median_kernel_cosine(grms)
-        vc_cor = _median_vc_correlation(
-            [p.with_suffix(".vc.cor") for p in summaries], spec
-        )
+        vc_cor = _median_vc_correlation(vc_cor_paths, spec)
         n_traits = len(summaries)
 
         with _PLOT_LOCK:
@@ -684,7 +684,7 @@ def collinearity(
             fig.subplots_adjust(left=0.11, right=0.96, top=0.86, bottom=0.23)
             _save_figure(fig, out)
 
-    file_dep = [p for prefix in grms for p in grm_path(prefix)] + summaries
+    file_dep = [p for prefix in grms for p in grm_path(prefix)] + vc_cor_paths
     return {
         "file_dep": file_dep,
         "targets": [Path(f"{out}.{fmt}") for fmt in FORMATS],
