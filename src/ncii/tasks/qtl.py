@@ -42,26 +42,28 @@ def encode_qtl(
 def predict_qtl(
     bfile: Path | str,
     clump: Path | str,
-    sample: Path | str,
     summary: Path | str,
     lut: Path | str,
     output: Path | str,
+    sample: Path | str | None = None,
 ) -> dict[str, Any]:
     """Build a doit task dict predicting additive and dominance GEBVs."""
     out = Path(output)
     lut_path = Path(lut)
     clump_path = Path(clump)
     summary_path = Path(summary)
-    sample_path = Path(sample)
-    file_dep = [*bfile_path(bfile), summary_path, lut_path, clump_path, sample_path]
+    file_dep = [*bfile_path(bfile), summary_path, lut_path, clump_path]
+    sample_path = Path(sample) if sample is not None else None
+    if sample_path is not None:
+        file_dep.append(sample_path)
 
     def _run() -> None:
         df = _predict_qtl(
             bfile=bfile,
             clump=clump_path,
-            sample=sample_path,
             summary=summary_path,
             lut=lut_path,
+            sample=sample_path,
         )
         df.to_csv(out, sep="\t", index=False)
 

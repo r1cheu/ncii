@@ -19,16 +19,17 @@ DOIT_CONFIG = {
     "par_type": "thread",
 }
 
-PHENOTYPE = DATA_DIR / "sh_f1_restorer_new_replaced.phen"
-BFILE = DATA_DIR / "v8223_gs3_filled_xian_subset"
+PHENOTYPE = DATA_DIR / "gs/f1_restorer.phen"
+BFILE = DATA_DIR / "gs/v8223_gs3_filled_xian_subset"
 GWAS_DIR = DATA_DIR / "gwas"
-TRAIN_LIST = DATA_DIR / "wa_train.list"
-TEST_LIST = DATA_DIR / "wa_test.list"
+TRAIN_LIST = DATA_DIR / "gs/wa_train.list"
+TEST_LIST = DATA_DIR / "gs/wa_test.list"
 
 MIN_GENO_COUNT: int = 10
 HET: bool = False
 PCA: int | None = 5
-RIDGE: Path | None = DATA_DIR / "songjiang2025_ridge.tsv"
+RIDGE: Path | None = DATA_DIR / "gs/songjiang2025_ridge.tsv"
+LOW_BETTER_TRAITS: set[str] = set()
 
 TRAITS: dict[str, int] = {
     "PlantHeight": 0,
@@ -77,12 +78,12 @@ def _trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
-def _fixed_covariates(d: Path) -> list[Path]:
+def _fixed_covariates(trait_dir: Path) -> list[Path]:
     covars: list[Path] = []
     if PCA:
-        covars.append(d / "pca.eigenvec")
+        covars.append(trait_dir / "pca.eigenvec")
     if HET:
-        covars.append(d / "het.het")
+        covars.append(trait_dir / "het.het")
     return covars
 
 
@@ -118,49 +119,76 @@ def task_encode() -> Iterator[dict[str, Any]]:
     for group, traits in TRAIT_GROUPS.items():
         clump_path = OUT_DIR / "clump" / f"{group}.clumps"
         for trait in traits:
-            d = _trait_dir(trait)
+            trait_dir = _trait_dir(trait)
             yield {
                 "name": trait,
                 **tasks.encode_qtl(
                     clump=clump_path,
                     bfile=BFILE,
-                    output_prefix=d / "qtl",
-                    sample=d / "sample.tsv",
+                    output_prefix=trait_dir / "qtl",
+                    sample=trait_dir / "sample.tsv",
                 ),
             }
 
 
 def task_reml() -> Iterator[dict[str, Any]]:
     random_discrete = (RIDGE,) if RIDGE is not None else ()
-    for traits in TRAIT_GROUPS.values():
-        for trait in traits:
-            d = _trait_dir(trait)
-            yield {
-                "name": trait,
-                **tasks.reml(
-                    phenotype=d / "pheno.tsv",
-                    output_prefix=d / "reml",
-                    fixed=[d / "qtl.tsv", *_fixed_covariates(d)],
-                    random_discrete=random_discrete,
-                    threads=THREADS,
-                    transform="none",
-                ),
-            }
+    for trait in TRAITS:
+        trait_dir = _trait_dir(trait)
+        yield {
+            "name": trait,
+            **tasks.reml(
+                phenotype=trait_dir / "pheno.tsv",
+                output_prefix=trait_dir / "reml",
+                fixed=[trait_dir / "qtl.tsv", *_fixed_covariates(trait_dir)],
+                random_discrete=random_discrete,
+                threads=THREADS,
+                transform="none",
+            ),
+        }
 
 
 def task_predict() -> Iterator[dict[str, Any]]:
     for group, traits in TRAIT_GROUPS.items():
         clump_path = OUT_DIR / "clump" / f"{group}.clumps"
         for trait in traits:
-            d = _trait_dir(trait)
+            trait_dir = _trait_dir(trait)
             yield {
                 "name": trait,
                 **tasks.predict_qtl(
                     bfile=BFILE,
                     clump=clump_path,
-                    sample=TEST_LIST,
-                    summary=d / "reml.summary",
-                    lut=d / "qtl.lut",
-                    output=d / "pred.tsv",
+                    summary=trait_dir / "reml.summary",
+                    lut=trait_dir / "qtl.lut",
+                    output=trait_dir / "pred.tsv",
                 ),
             }
+
+
+def task_heterosis() -> Iterator[dict[str, Any]]:
+    for trait in TRAITS:
+        trait_dir = _trait_dir(trait)
+        bph_mode = (
+            tasks.BetterParentMode.MIN
+            if trait in LOW_BETTER_TRAITS
+            else tasks.BetterParentMode.MAX
+        )
+        yield {
+            "name": trait,
+            **tasks.heterosis(
+                pred=trait_dir / "pred.tsv",
+                phenotype=PHENOTYPE,
+                sample=TEST_LIST,
+                trait=trait,
+                output=trait_dir / "heterosis.tsv",
+                bph_mode=bph_mode,
+            ),
+        }
+
+
+def task_summary_heterosis() -> dict[str, Any]:
+    heterosis_paths = {trait: _trait_dir(trait) / "heterosis.tsv" for trait in TRAITS}
+    return tasks.summarize_heterosis(
+        heterosis_paths=heterosis_paths,
+        output=OUT_DIR / "heterosis_summary.tsv",
+    )

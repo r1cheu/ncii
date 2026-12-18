@@ -98,9 +98,9 @@ def encode_qtl(
 def predict_qtl(
     bfile: Path | str,
     clump: Path | str,
-    sample: Path | str,
     summary: Path | str,
     lut: Path | str,
+    sample: Path | str | None = None,
 ) -> pd.DataFrame:
     """Predict additive and dominance fixed-effect GEBVs using trained LUT."""
     snp_ids, fids, iids, dosages = read_dosage(bfile, clump=clump, samples=sample)
