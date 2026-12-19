@@ -4,7 +4,7 @@ from typing import Any
 
 import plot
 
-from ncii import qtl, tasks
+from ncii import heterosis, qtl, tasks
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -114,13 +114,13 @@ def task_heterosis() -> Iterator[dict[str, Any]]:
     for trait in TRAITS:
         trait_dir = _trait_dir(trait)
         bph_mode = (
-            tasks.BetterParentMode.MIN
+            heterosis.BetterParentMode.MIN
             if trait in LOW_BETTER_TRAITS
-            else tasks.BetterParentMode.MAX
+            else heterosis.BetterParentMode.MAX
         )
         yield {
             "name": trait,
-            **tasks.heterosis(
+            **heterosis.evaluate(
                 pred=trait_dir / "pred.tsv",
                 phenotype=PHENOTYPE,
                 sample=TEST_LIST,
@@ -133,7 +133,7 @@ def task_heterosis() -> Iterator[dict[str, Any]]:
 
 def task_summary_heterosis() -> dict[str, Any]:
     heterosis_paths = {trait: _trait_dir(trait) / "heterosis.tsv" for trait in TRAITS}
-    return tasks.summarize_heterosis(
+    return heterosis.summarize(
         heterosis_paths=heterosis_paths,
         output=OUT_DIR / "heterosis_summary.tsv",
     )
@@ -142,7 +142,7 @@ def task_summary_heterosis() -> dict[str, Any]:
 def task_plot_heterosis() -> Iterator[dict[str, Any]]:
     heterosis_paths = {trait: _trait_dir(trait) / "heterosis.tsv" for trait in TRAITS}
     summary_path = OUT_DIR / "heterosis_summary.tsv"
-    for metric in tasks.HeterosisMetric:
+    for metric in heterosis.HeterosisMetric:
         for group, group_traits in TRAIT_GROUPS.items():
             yield {
                 "name": f"{metric}_{group}",
