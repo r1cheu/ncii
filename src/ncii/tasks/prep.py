@@ -3,8 +3,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ncii import pheno
 from ncii.tasks.genotype import filter_geno_count, het, ld_prune, pca
-from ncii.tasks.pheno import intersect_sample, remove_outlier
 
 
 @dataclass(frozen=True)
@@ -44,7 +44,7 @@ def prep_tasks(
         yield {
             "basename": "intersect_sample",
             "name": trait,
-            **intersect_sample(
+            **pheno.intersect_sample(
                 inputs.sample,
                 inputs.phenotype,
                 inputs.bfile,
@@ -55,7 +55,7 @@ def prep_tasks(
         yield {
             "basename": "remove_outlier",
             "name": trait,
-            **remove_outlier(
+            **pheno.remove_outlier(
                 inputs.phenotype,
                 col,
                 d / "pheno.tsv",
