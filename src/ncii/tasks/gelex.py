@@ -1,6 +1,7 @@
 import subprocess
 import tempfile
-from collections.abc import Mapping, Sequence
+from dataclasses import KW_ONLY, dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,10 +21,6 @@ def grm_path(prefix: Path | str) -> list[Path]:
         for effect in ("A", "D")
         for ext in ("bin", "id")
     ]
-
-
-def reml_path(prefix: Path | str) -> list[Path]:
-    return [Path(f"{prefix}.summary"), Path(f"{prefix}.vc.cor")]
 
 
 def grm(
@@ -57,239 +54,131 @@ def grm(
     }
 
 
-def _reml_deps(
-    phenotype: Path | str,
-    *,
-    grm: tuple[Path | str, Model] | None = None,
-    fixed: Sequence[Path | str] = (),
-    random_discrete: Sequence[Path | str] = (),
-) -> list[Path]:
-    deps: list[Path] = [Path(phenotype)]
-    if grm is not None:
-        deps.extend(grm_path(grm[0]))
-    deps.extend(Path(p) for p in fixed)
-    deps.extend(Path(p) for p in random_discrete)
-    return deps
+@dataclass(frozen=True)
+class RemlFit:
+    """One model and output prefix shared by REML and its profile fits."""
 
+    phenotype: Path
+    prefix: Path
+    _: KW_ONLY
+    grm: tuple[Path, Model] | None = None
+    fixed: tuple[Path, ...] = ()
+    random_discrete: tuple[Path, ...] = ()
+    transform: str | None = "iint"
+    tol: str | None = "1e-4"
+    threads: int = 12
 
-def reml_cmd(
-    phenotype: Path | str,
-    output_prefix: Path | str,
-    *,
-    grm: tuple[Path | str, Model] | None = None,
-    fixed: Sequence[Path | str] = (),
-    random_discrete: Sequence[Path | str] = (),
-    transform: str | None = "iint",
-    tol: str | None = "1e-4",
-    threads: int = 12,
-    fix_varcmp: Mapping[str, float] | None = None,
-) -> list[str]:
-    """Build the gelex reml command shared by reml and profile_ci tasks."""
-    cmd = [
-        "gelex",
-        "reml",
-        "--pheno",
-        str(phenotype),
-        "--out",
-        str(output_prefix),
-    ]
-    if grm is not None:
-        grm_prefix, model = grm
-        a = f"{grm_prefix}.A:g"
-        d = f"{grm_prefix}.D:g"
-        match model:
-            case "A+D":
-                cmd.extend(["--random", a, "--random", d])
-            case "AA":
-                cmd.extend(
-                    [
-                        "--random",
-                        a,
-                        "--random",
-                        d,
-                        "--interaction",
-                        "AA",
-                        a,
-                        a,
-                    ]
-                )
-            case "Full":
-                cmd.extend(
-                    [
-                        "--random",
-                        a,
-                        "--random",
-                        d,
-                        "--interaction",
-                        "AA",
-                        a,
-                        a,
-                        "--interaction",
-                        "AD",
-                        a,
-                        d,
-                        "--interaction",
-                        "DD",
-                        d,
-                        d,
-                    ]
-                )
-            case _:
+    @property
+    def summary(self) -> Path:
+        return Path(f"{self.prefix}.summary")
+
+    def _dependencies(self) -> list[Path]:
+        grms = grm_path(self.grm[0]) if self.grm else []
+        return [self.phenotype, *grms, *self.fixed, *self.random_discrete]
+
+    def _command(
+        self, prefix: Path, *, fix_varcmp: tuple[str, float] | None = None
+    ) -> list[str]:
+        cmd = ["gelex", "reml", "--pheno", str(self.phenotype), "--out", str(prefix)]
+        if self.grm is not None:
+            grm_prefix, model = self.grm
+            a = f"{grm_prefix}.A:g"
+            d = f"{grm_prefix}.D:g"
+            cmd.extend(["--random", a, "--random", d])
+            if model not in ("A+D", "AA", "Full"):
                 raise ValueError(f"Unknown model: {model!r}")
-    for covar in fixed:
-        cmd.extend(["--fixed", f"{covar}:q"])
-    for effect in random_discrete:
-        cmd.extend(["--random", f"{effect}:d"])
-    if transform is not None:
-        cmd.extend(["--transform", transform])
-    if tol is not None:
-        cmd.extend(["--tol", tol])
-    if fix_varcmp:
-        for term, value in fix_varcmp.items():
+            if model in ("AA", "Full"):
+                cmd.extend(["--interaction", "AA", a, a])
+            if model == "Full":
+                cmd.extend(["--interaction", "AD", a, d, "--interaction", "DD", d, d])
+        for covar in self.fixed:
+            cmd.extend(["--fixed", f"{covar}:q"])
+        for effect in self.random_discrete:
+            cmd.extend(["--random", f"{effect}:d"])
+        if self.transform is not None:
+            cmd.extend(["--transform", self.transform])
+        if self.tol is not None:
+            cmd.extend(["--tol", self.tol])
+        if fix_varcmp is not None:
+            term, value = fix_varcmp
             cmd.extend(["--fix-varcmp", f"{term}={value:.12g}"])
-    cmd.extend(["-t", str(threads)])
-    return cmd
+        cmd.extend(["-t", str(self.threads)])
+        return cmd
 
+    def task(self) -> dict[str, Any]:
+        return {
+            "file_dep": self._dependencies(),
+            "targets": [self.summary, Path(f"{self.prefix}.vc.cor")],
+            "actions": [
+                (create_folder, [self.prefix.parent]),
+                self._command(self.prefix),
+            ],
+            "clean": True,
+        }
 
-def reml(
-    phenotype: Path | str,
-    output_prefix: Path | str,
-    *,
-    grm: tuple[Path | str, Model] | None = None,
-    fixed: Sequence[Path | str] = (),
-    random_discrete: Sequence[Path | str] = (),
-    transform: str | None = "iint",
-    tol: str | None = "1e-4",
-    threads: int = 12,
-) -> dict[str, Any]:
-    """Build a doit task dict for running gelex REML."""
-    out = Path(output_prefix)
-    cmd = reml_cmd(
-        phenotype=phenotype,
-        output_prefix=out,
-        grm=grm,
-        fixed=fixed,
-        random_discrete=random_discrete,
-        transform=transform,
-        tol=tol,
-        threads=threads,
-    )
-    return {
-        "file_dep": _reml_deps(
-            phenotype,
-            grm=grm,
-            fixed=fixed,
-            random_discrete=random_discrete,
-        ),
-        "targets": reml_path(out),
-        "actions": [
-            (create_folder, [out.parent]),
-            cmd,
-        ],
-        "clean": True,
-    }
+    def _profile_logl(self, scratch: Path, component: str, value: float) -> float:
+        suffix = "zero" if value == 0.0 else "eval"
+        prefix = scratch / f"{component}_{suffix}"
+        cmd = self._command(prefix, fix_varcmp=(component, value))
+        res = subprocess.run(cmd, capture_output=True, text=True)
+        if res.returncode != 0:
+            msg = res.stderr or res.stdout
+            raise RuntimeError(f"gelex reml failed ({res.returncode}):\n{msg}")
+        return read_reml_summary(Path(f"{prefix}.summary")).log_likelihood
 
+    def profile_task(self, trait: str, output_prefix: Path) -> dict[str, Any]:
+        """Compute 95% profile-likelihood intervals for non-residual components."""
+        if self.grm is None:
+            raise ValueError("Profile CI requires a GRM")
+        ci_path = Path(f"{output_prefix}.ci.tsv")
+        points_path = Path(f"{output_prefix}.points.tsv")
 
-def profile_ci(
-    summary: Path | str,
-    grm: tuple[Path | str, Model],
-    phenotype: Path | str,
-    output_prefix: Path | str,
-    trait: str,
-    *,
-    fixed: Sequence[Path | str] = (),
-    random_discrete: Sequence[Path | str] = (),
-    transform: str | None = "iint",
-    tol: str | None = "1e-4",
-    threads: int = 12,
-) -> dict[str, Any]:
-    """Build a doit task dict computing 95% profile-likelihood CIs via gelex REML."""
-    summary_path = Path(summary)
-    out = Path(output_prefix)
-    ci_path = Path(f"{out}.ci.tsv")
-    points_path = Path(f"{out}.points.tsv")
+        def _run() -> None:
+            full_summary = read_reml_summary(self.summary)
+            logl_max = full_summary.log_likelihood
 
-    def _run() -> None:
-        full_summary = read_reml_summary(summary_path)
-        logl_max = full_summary.log_likelihood
+            ci_rows: list[dict[str, float | str]] = []
+            point_rows: list[dict[str, float | str]] = []
+            with tempfile.TemporaryDirectory(prefix="ncii_profile_") as tmp:
+                tmp_dir = Path(tmp)
+                for component, est in full_summary.variances.items():
+                    if component == "Residual":
+                        continue
 
-        ci_rows: list[dict[str, float | str]] = []
-        point_rows: list[dict[str, float | str]] = []
-        with tempfile.TemporaryDirectory(prefix="ncii_profile_") as tmp:
-            tmp_dir = Path(tmp)
-            for component, est in full_summary.variances.items():
-                if component == "Residual":
-                    continue
-
-                def eval_logl(
-                    variance_value: float,
-                    comp_name: str = component,
-                    scratch_dir: Path = tmp_dir,
-                ) -> float:
-                    suffix = "zero" if variance_value == 0.0 else "eval"
-                    eval_prefix = scratch_dir / f"{comp_name}_{suffix}"
-                    cmd = reml_cmd(
-                        phenotype=phenotype,
-                        output_prefix=eval_prefix,
-                        grm=grm,
-                        fixed=fixed,
-                        random_discrete=random_discrete,
-                        transform=transform,
-                        tol=tol,
-                        threads=threads,
-                        fix_varcmp={comp_name: variance_value},
-                    )
-                    res = subprocess.run(cmd, capture_output=True, text=True)
-                    if res.returncode != 0:
-                        msg = res.stderr or res.stdout
-                        raise RuntimeError(
-                            f"gelex reml failed ({res.returncode}):\n{msg}"
-                        )
-                    return read_reml_summary(
-                        Path(f"{eval_prefix}.summary")
-                    ).log_likelihood
-
-                ci = compute_profile_ci(eval_logl, logl_max, est)
-                ci_rows.append(
-                    {
-                        "trait": trait,
-                        "component": component,
-                        "estimate": est.value,
-                        "ci_low": ci.low,
-                        "ci_high": ci.high,
-                        "lrt": ci.lrt,
-                        "pval": ci.pval,
-                    }
-                )
-                for pt in ci.points:
-                    point_rows.append(
+                    eval_logl = partial(self._profile_logl, tmp_dir, component)
+                    ci = compute_profile_ci(eval_logl, logl_max, est)
+                    ci_rows.append(
                         {
                             "trait": trait,
                             "component": component,
-                            "value": pt.value,
-                            "logl": pt.logl,
+                            "estimate": est.value,
+                            "ci_low": ci.low,
+                            "ci_high": ci.high,
+                            "lrt": ci.lrt,
+                            "pval": ci.pval,
                         }
                     )
+                    for pt in ci.points:
+                        point_rows.append(
+                            {
+                                "trait": trait,
+                                "component": component,
+                                "value": pt.value,
+                                "logl": pt.logl,
+                            }
+                        )
 
-        pd.DataFrame(ci_rows).to_csv(ci_path, sep="\t", index=False)
-        pd.DataFrame(
-            point_rows, columns=["trait", "component", "value", "logl"]
-        ).to_csv(points_path, sep="\t", index=False)
+            pd.DataFrame(ci_rows).to_csv(ci_path, sep="\t", index=False)
+            pd.DataFrame(
+                point_rows, columns=["trait", "component", "value", "logl"]
+            ).to_csv(points_path, sep="\t", index=False)
 
-    return {
-        "file_dep": [
-            summary_path,
-            *_reml_deps(
-                phenotype,
-                grm=grm,
-                fixed=fixed,
-                random_discrete=random_discrete,
-            ),
-        ],
-        "targets": [ci_path, points_path],
-        "actions": [
-            (create_folder, [out.parent]),
-            _run,
-        ],
-        "clean": True,
-    }
+        return {
+            "file_dep": [self.summary, *self._dependencies()],
+            "targets": [ci_path, points_path],
+            "actions": [
+                (create_folder, [output_prefix.parent]),
+                _run,
+            ],
+            "clean": True,
+        }

@@ -52,6 +52,18 @@ def _fixed_covariates(trait_dir: Path) -> list[Path]:
     return covars
 
 
+FITS = {
+    trait: tasks.RemlFit(
+        phenotype=_trait_dir(trait) / "pheno.tsv",
+        prefix=_trait_dir(trait) / "reml",
+        fixed=(_trait_dir(trait) / "qtl.tsv", *_fixed_covariates(_trait_dir(trait))),
+        threads=THREADS,
+        transform="none",
+    )
+    for trait in TRAITS
+}
+
+
 def task_prep() -> Iterator[dict[str, Any]]:
     yield from tasks.prep_tasks(
         traits=TRAITS,
@@ -98,19 +110,8 @@ def task_encode() -> Iterator[dict[str, Any]]:
 
 
 def task_reml() -> Iterator[dict[str, Any]]:
-    for trait in TRAITS:
-        trait_dir = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **tasks.reml(
-                phenotype=trait_dir / "pheno.tsv",
-                output_prefix=trait_dir / "reml",
-                fixed=[trait_dir / "qtl.tsv", *_fixed_covariates(trait_dir)],
-                random_discrete=(),
-                threads=THREADS,
-                transform="none",
-            ),
-        }
+    for trait, fit in FITS.items():
+        yield {"name": trait, **fit.task()}
 
 
 def task_predict() -> Iterator[dict[str, Any]]:
@@ -121,7 +122,7 @@ def task_predict() -> Iterator[dict[str, Any]]:
             **tasks.predict_qtl(
                 bfile=BFILE,
                 snps=trait_dir / "qtl.snps",
-                summary=trait_dir / "reml.summary",
+                summary=FITS[trait].summary,
                 lut=trait_dir / "qtl.lut",
                 output=trait_dir / "pred.tsv",
                 sample=SAMPLE_LIST,

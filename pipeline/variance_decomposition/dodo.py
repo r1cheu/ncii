@@ -44,6 +44,20 @@ def _fixed_covariates(d: Path) -> list[Path]:
     return covars
 
 
+FITS = {
+    (trait, model): tasks.RemlFit(
+        phenotype=_trait_dir(trait) / "pheno.tsv",
+        prefix=_trait_dir(trait) / f"reml_{model}",
+        grm=(_trait_dir(trait) / "grm", model),
+        fixed=tuple(_fixed_covariates(_trait_dir(trait))),
+        random_discrete=(RIDGE,) if RIDGE is not None else (),
+        threads=THREADS,
+    )
+    for trait in TRAITS
+    for model in MODELS
+}
+
+
 def task_prep() -> Iterator[dict[str, Any]]:
     yield from tasks.prep_tasks(
         traits=TRAITS,
@@ -68,43 +82,16 @@ def task_grm() -> Iterator[dict[str, Any]]:
 
 
 def task_reml() -> Iterator[dict[str, Any]]:
-    random_discrete = (RIDGE,) if RIDGE is not None else ()
-    for trait in TRAITS:
-        d = _trait_dir(trait)
-        fixed = _fixed_covariates(d)
-        for model in MODELS:
-            yield {
-                "name": f"{trait}_{model}",
-                **tasks.reml(
-                    phenotype=d / "pheno.tsv",
-                    output_prefix=d / f"reml_{model}",
-                    grm=(d / "grm", model),
-                    fixed=fixed,
-                    random_discrete=random_discrete,
-                    threads=THREADS,
-                ),
-            }
+    for (trait, model), fit in FITS.items():
+        yield {"name": f"{trait}_{model}", **fit.task()}
 
 
 def task_profile_ci() -> Iterator[dict[str, Any]]:
-    random_discrete = (RIDGE,) if RIDGE is not None else ()
-    for trait in TRAITS:
-        d = _trait_dir(trait)
-        fixed = _fixed_covariates(d)
-        for model in MODELS:
-            yield {
-                "name": f"{trait}_{model}",
-                **tasks.profile_ci(
-                    summary=d / f"reml_{model}.summary",
-                    grm=(d / "grm", model),
-                    phenotype=d / "pheno.tsv",
-                    output_prefix=d / f"profile_{model}",
-                    trait=trait,
-                    fixed=fixed,
-                    random_discrete=random_discrete,
-                    threads=THREADS,
-                ),
-            }
+    for (trait, model), fit in FITS.items():
+        yield {
+            "name": f"{trait}_{model}",
+            **fit.profile_task(trait, _trait_dir(trait) / f"profile_{model}"),
+        }
 
 
 def task_summary_profile_ci() -> Iterator[dict[str, Any]]:
@@ -131,9 +118,7 @@ def task_summary_profile_ci() -> Iterator[dict[str, Any]]:
 
 def task_plot_variance_bar() -> Iterator[dict[str, Any]]:
     for model in MODELS:
-        reml_summaries = {
-            trait: _trait_dir(trait) / f"reml_{model}.summary" for trait in TRAITS
-        }
+        reml_summaries = {trait: FITS[trait, model].summary for trait in TRAITS}
         for group, group_traits in TRAIT_GROUPS.items():
             yield {
                 "name": f"{model}_{group}",
@@ -151,9 +136,7 @@ def task_plot_variance_bar() -> Iterator[dict[str, Any]]:
 def task_plot_collinearity() -> Iterator[dict[str, Any]]:
     grm_prefixes = [_trait_dir(trait) / "grm" for trait in TRAITS]
     for model in MODELS:
-        reml_summaries = [
-            _trait_dir(trait) / f"reml_{model}.summary" for trait in TRAITS
-        ]
+        reml_summaries = [FITS[trait, model].summary for trait in TRAITS]
         yield {
             "name": model,
             **plot.collinearity(

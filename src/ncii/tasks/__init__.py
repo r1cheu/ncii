@@ -1,13 +1,5 @@
 from ncii.heterosis import BetterParentMode, GeneticComponent, HeterosisMetric
-from ncii.tasks.gelex import (
-    Model,
-    grm,
-    grm_path,
-    profile_ci,
-    reml,
-    reml_cmd,
-    reml_path,
-)
+from ncii.tasks.gelex import Model, RemlFit, grm, grm_path
 from ncii.tasks.genotype import (
     bfile_path,
     clump,
@@ -26,6 +18,7 @@ __all__ = [
     "GeneticComponent",
     "HeterosisMetric",
     "Model",
+    "RemlFit",
     "bfile_path",
     "clump",
     "encode_qtl",
@@ -39,10 +32,6 @@ __all__ = [
     "pca",
     "predict_qtl",
     "prep_tasks",
-    "profile_ci",
-    "reml",
-    "reml_cmd",
-    "reml_path",
     "remove_outlier",
     "summarize_heterosis",
 ]
