@@ -5,77 +5,31 @@ from typing import Any
 import plot
 
 from ncii import tasks
+from ncii.workflow import start_run
 
-TAG: str = "WA_train_pseudo"
+CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
 ROOT_DIR = Path(__file__).resolve().parents[2]
-DATA_DIR = ROOT_DIR / "data"
-OUT_DIR = ROOT_DIR / "results/mean_decomposition" / TAG
+THREADS = CONFIG["resources"]["threads"]
 
-TOTAL_CORES: int = 24
-THREADS: int = 6
-WORKERS: int = max(1, TOTAL_CORES // THREADS)
+INPUT = CONFIG["input"]
+PHENOTYPE = ROOT_DIR / INPUT["phenotype"]
+BFILE = ROOT_DIR / INPUT["bfile"]
+GWAS_DIR = ROOT_DIR / INPUT["gwas_dir"]
+TRAIN_LIST = ROOT_DIR / INPUT["train_list"]
+TEST_LIST = ROOT_DIR / INPUT["test_list"]
+RIDGE = ROOT_DIR / INPUT["ridge"] if "ridge" in INPUT else None
 
-DOIT_CONFIG = {
-    "dep_file": str(ROOT_DIR / f".doit.db.mean_decomposition.{TAG}"),
-    "num_process": WORKERS,
-    "par_type": "thread",
-    "check_file_uptodate": "timestamp",
-}
+PARAMS = CONFIG["params"]
+MIN_GENO_COUNT = PARAMS["min_geno_count"]
+CLUMP_P1 = PARAMS["clump_p1"]
+CLUMP_P2 = PARAMS["clump_p2"]
+HET = PARAMS["het"]
+PCA = PARAMS["pca"]
+LOW_BETTER_TRAITS = set(PARAMS["low_better_traits"])
 
-PHENOTYPE = DATA_DIR / "sh_f1_restorer_maintainer_GSID.tsv"
-BFILE = DATA_DIR / "pseudo_1127"
-GWAS_DIR = DATA_DIR / "pseudo_WA"
-TRAIN_LIST = DATA_DIR / "wa_train_GSID.list"
-TEST_LIST = DATA_DIR / "wa_test_GSID.list"
-
-MIN_GENO_COUNT: int = 10
-CLUMP_P1: float = 1e-5
-CLUMP_P2: float = 1e-4
-HET: bool = False
-PCA: int | None = 5
-RIDGE: Path | None = DATA_DIR / "songjiang2025_ridge_GSID.tsv"
-LOW_BETTER_TRAITS: set[str] = set()
-
-TRAITS: dict[str, int] = {
-    "PlantHeight": 0,
-    "PanicleLength": 2,
-    "PanicleNeckLength": 3,
-    "FlagLeafLength": 4,
-    "FlagLeafWidth": 5,
-    "PanicleNumber": 6,
-    "StrawWeight": 9,
-    "GrainToStrawRatio": 10,
-    "YieldPerPlant": 11,
-    "SeedSettingRate": 13,
-    "TotalGrainNumberPerPanicle": 14,
-    "FullGrainNumberPerPanicle": 15,
-    "TotalGrainNumber": 16,
-    "FullGrainNumber": 18,
-    "GrainShape": 19,
-    "HeadingDate": 25,
-}
-
-TRAIT_GROUPS: dict[str, tuple[str, ...]] = {
-    "yield": (
-        "YieldPerPlant",
-        "FullGrainNumber",
-        "FullGrainNumberPerPanicle",
-        "TotalGrainNumber",
-        "TotalGrainNumberPerPanicle",
-        "SeedSettingRate",
-        "PanicleNumber",
-    ),
-    "morph": (
-        "PlantHeight",
-        "PanicleLength",
-        "PanicleNeckLength",
-        "FlagLeafLength",
-        "FlagLeafWidth",
-        "StrawWeight",
-        "GrainToStrawRatio",
-        "GrainShape",
-        "HeadingDate",
-    ),
+TRAITS: dict[str, int] = CONFIG["traits"]
+TRAIT_GROUPS = {
+    group: tuple(traits) for group, traits in CONFIG["trait_groups"].items()
 }
 
 

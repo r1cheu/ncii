@@ -1,0 +1,56 @@
+[resources]
+total_cores = 24
+threads = 6
+
+# Paths relative to the repository root. Omit ridge to disable the ridge effect.
+[input]
+phenotype = "data/sh_f1_restorer_new_replaced.phen"
+bfile = "data/v8223_gs3_filled_xian_subset"
+sample_list = "data/WA_pedigree_confirmed_drop_unrestoring_hybrid.list"
+ridge = "data/songjiang2025_ridge.tsv"
+
+[params]
+min_geno_count = 10
+het = true
+pca = 5  # Set to 0 to disable PCA.
+models = ["A+D", "AA", "Full"]
+
+[traits]
+PlantHeight = 0
+PanicleLength = 2
+PanicleNeckLength = 3
+FlagLeafLength = 4
+FlagLeafWidth = 5
+PanicleNumber = 6
+StrawWeight = 9
+GrainToStrawRatio = 10
+YieldPerPlant = 11
+SeedSettingRate = 13
+TotalGrainNumberPerPanicle = 14
+FullGrainNumberPerPanicle = 15
+TotalGrainNumber = 16
+FullGrainNumber = 18
+GrainShape = 19
+HeadingDate = 25
+
+[trait_groups]
+yield = [
+    "YieldPerPlant",
+    "FullGrainNumber",
+    "FullGrainNumberPerPanicle",
+    "TotalGrainNumber",
+    "TotalGrainNumberPerPanicle",
+    "SeedSettingRate",
+    "PanicleNumber",
+]
+morph = [
+    "PlantHeight",
+    "PanicleLength",
+    "PanicleNeckLength",
+    "FlagLeafLength",
+    "FlagLeafWidth",
+    "StrawWeight",
+    "GrainToStrawRatio",
+    "GrainShape",
+    "HeadingDate",
+]

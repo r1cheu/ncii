@@ -7,74 +7,27 @@ import plot
 from doit.tools import create_folder
 
 from ncii import tasks
+from ncii.workflow import start_run
 
-TAG: str = "WA"
+CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
 ROOT_DIR = Path(__file__).resolve().parents[2]
-DATA_DIR = ROOT_DIR / "data"
-OUT_DIR = ROOT_DIR / "results/variance_decomposition" / TAG
+THREADS = CONFIG["resources"]["threads"]
 
-TOTAL_CORES: int = 24
-THREADS: int = 6
-WORKERS: int = max(1, TOTAL_CORES // THREADS)
+INPUT = CONFIG["input"]
+PHENOTYPE = ROOT_DIR / INPUT["phenotype"]
+BFILE = ROOT_DIR / INPUT["bfile"]
+SAMPLE_LIST = ROOT_DIR / INPUT["sample_list"]
+RIDGE = ROOT_DIR / INPUT["ridge"] if "ridge" in INPUT else None
 
-DOIT_CONFIG = {
-    "dep_file": str(ROOT_DIR / f".doit.db.var_decomp.{TAG}"),
-    "num_process": WORKERS,
-    "par_type": "thread",
-    "check_file_uptodate": "timestamp",
-}
+PARAMS = CONFIG["params"]
+MIN_GENO_COUNT = PARAMS["min_geno_count"]
+HET = PARAMS["het"]
+PCA = PARAMS["pca"]
+MODELS: tuple[tasks.Model, ...] = tuple(PARAMS["models"])
 
-PHENOTYPE = DATA_DIR / "sh_f1_restorer_new_replaced.phen"
-BFILE = DATA_DIR / "v8223_gs3_filled_xian_subset"
-SAMPLE_LIST = DATA_DIR / "WA_pedigree_confirmed_drop_unrestoring_hybrid.list"
-
-MIN_GENO_COUNT: int = 10
-HET: bool = True
-PCA: int | None = 5
-RIDGE: Path | None = DATA_DIR / "songjiang2025_ridge.tsv"
-
-MODELS: tuple[tasks.Model, ...] = ("A+D", "AA", "Full")
-
-TRAITS: dict[str, int] = {
-    "PlantHeight": 0,
-    "PanicleLength": 2,
-    "PanicleNeckLength": 3,
-    "FlagLeafLength": 4,
-    "FlagLeafWidth": 5,
-    "PanicleNumber": 6,
-    "StrawWeight": 9,
-    "GrainToStrawRatio": 10,
-    "YieldPerPlant": 11,
-    "SeedSettingRate": 13,
-    "TotalGrainNumberPerPanicle": 14,
-    "FullGrainNumberPerPanicle": 15,
-    "TotalGrainNumber": 16,
-    "FullGrainNumber": 18,
-    "GrainShape": 19,
-    "HeadingDate": 25,
-}
-
-TRAIT_GROUPS: dict[str, tuple[str, ...]] = {
-    "yield": (
-        "YieldPerPlant",
-        "FullGrainNumber",
-        "FullGrainNumberPerPanicle",
-        "TotalGrainNumber",
-        "TotalGrainNumberPerPanicle",
-        "SeedSettingRate",
-        "PanicleNumber",
-    ),
-    "morph": (
-        "PlantHeight",
-        "PanicleLength",
-        "PanicleNeckLength",
-        "FlagLeafLength",
-        "FlagLeafWidth",
-        "StrawWeight",
-        "GrainToStrawRatio",
-        "GrainShape",
-        "HeadingDate",
-    ),
+TRAITS: dict[str, int] = CONFIG["traits"]
+TRAIT_GROUPS = {
+    group: tuple(traits) for group, traits in CONFIG["trait_groups"].items()
 }
 
 
