@@ -3,8 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ncii import pheno
-from ncii.tasks.genotype import filter_geno_count, het, ld_prune, pca
+from ncii import genotype, pheno
 
 
 @dataclass(frozen=True)
@@ -29,7 +28,7 @@ class PrepOptions:
         return tuple(paths)
 
 
-def prep_tasks(
+def tasks(
     traits: Mapping[str, int],
     out_dir: Path | str,
     inputs: PrepInputs,
@@ -66,7 +65,7 @@ def prep_tasks(
         yield {
             "basename": "filter_geno_count",
             "name": trait,
-            **filter_geno_count(
+            **genotype.filter_geno_count(
                 inputs.bfile,
                 d / "filtered",
                 sample=d / "sample.tsv",
@@ -77,17 +76,19 @@ def prep_tasks(
         yield {
             "basename": "ld_prune",
             "name": trait,
-            **ld_prune(d / "filtered", d / "pruned", threads=threads),
+            **genotype.ld_prune(d / "filtered", d / "pruned", threads=threads),
         }
         if options.num_pc:
             yield {
                 "basename": "pca",
                 "name": trait,
-                **pca(d / "pruned", d / "pca", num_pc=options.num_pc, threads=threads),
+                **genotype.pca(
+                    d / "pruned", d / "pca", num_pc=options.num_pc, threads=threads
+                ),
             }
         if options.include_het:
             yield {
                 "basename": "het",
                 "name": trait,
-                **het(d / "filtered", d / "het"),
+                **genotype.het(d / "filtered", d / "het"),
             }

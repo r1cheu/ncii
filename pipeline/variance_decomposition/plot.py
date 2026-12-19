@@ -16,8 +16,8 @@ from matplotlib.image import AxesImage
 from matplotlib.lines import Line2D
 from scipy.stats import false_discovery_control
 
+from ncii.gelex import Model, grm_path
 from ncii.io import read_grm_tril, read_reml_summary
-from ncii.tasks import Model, grm_path
 
 BAR_HEIGHT = 0.56
 FORMATS = ("svg", "png")

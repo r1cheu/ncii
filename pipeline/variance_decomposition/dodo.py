@@ -6,7 +6,7 @@ import pandas as pd
 import plot
 from doit.tools import create_folder
 
-from ncii import tasks
+from ncii import gelex, prep
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -20,12 +20,12 @@ SAMPLE_LIST = ROOT_DIR / INPUT["sample_list"]
 RIDGE = ROOT_DIR / INPUT["ridge"] if "ridge" in INPUT else None
 
 PARAMS = CONFIG["params"]
-PREP_OPTIONS = tasks.PrepOptions(
+PREP_OPTIONS = prep.PrepOptions(
     min_geno_count=PARAMS["min_geno_count"],
     num_pc=PARAMS["pca"],
     include_het=PARAMS["het"],
 )
-MODELS: tuple[tasks.Model, ...] = tuple(PARAMS["models"])
+MODELS: tuple[gelex.Model, ...] = tuple(PARAMS["models"])
 
 TRAITS: dict[str, int] = CONFIG["traits"]
 TRAIT_GROUPS = {
@@ -38,7 +38,7 @@ def _trait_dir(trait: str) -> Path:
 
 
 FITS = {
-    (trait, model): tasks.RemlFit(
+    (trait, model): gelex.RemlFit(
         phenotype=_trait_dir(trait) / "pheno.tsv",
         prefix=_trait_dir(trait) / f"reml_{model}",
         grm=(_trait_dir(trait) / "grm", model),
@@ -52,8 +52,8 @@ FITS = {
 
 
 def task_prep() -> Iterator[dict[str, Any]]:
-    inputs = tasks.PrepInputs(sample=SAMPLE_LIST, phenotype=PHENOTYPE, bfile=BFILE)
-    yield from tasks.prep_tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
+    inputs = prep.PrepInputs(sample=SAMPLE_LIST, phenotype=PHENOTYPE, bfile=BFILE)
+    yield from prep.tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
 
 
 def task_grm() -> Iterator[dict[str, Any]]:
@@ -61,7 +61,7 @@ def task_grm() -> Iterator[dict[str, Any]]:
         d = _trait_dir(trait)
         yield {
             "name": trait,
-            **tasks.grm(d / "pruned", d / "grm", threads=THREADS),
+            **gelex.grm(d / "pruned", d / "grm", threads=THREADS),
         }
 
 

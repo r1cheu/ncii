@@ -4,7 +4,7 @@ from typing import Any
 
 import plot
 
-from ncii import heterosis, qtl, tasks
+from ncii import gelex, genotype, heterosis, prep, qtl
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -20,7 +20,7 @@ TEST_LIST = ROOT_DIR / INPUT["test_list"]
 RIDGE = ROOT_DIR / INPUT["ridge"] if "ridge" in INPUT else None
 
 PARAMS = CONFIG["params"]
-PREP_OPTIONS = tasks.PrepOptions(
+PREP_OPTIONS = prep.PrepOptions(
     min_geno_count=PARAMS["min_geno_count"],
     num_pc=PARAMS["pca"],
     include_het=PARAMS["het"],
@@ -40,7 +40,7 @@ def _trait_dir(trait: str) -> Path:
 
 
 FITS = {
-    trait: tasks.RemlFit(
+    trait: gelex.RemlFit(
         phenotype=_trait_dir(trait) / "pheno.tsv",
         prefix=_trait_dir(trait) / "reml",
         fixed=(
@@ -56,8 +56,8 @@ FITS = {
 
 
 def task_prep() -> Iterator[dict[str, Any]]:
-    inputs = tasks.PrepInputs(sample=TRAIN_LIST, phenotype=PHENOTYPE, bfile=BFILE)
-    yield from tasks.prep_tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
+    inputs = prep.PrepInputs(sample=TRAIN_LIST, phenotype=PHENOTYPE, bfile=BFILE)
+    yield from prep.tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
 
 
 def task_clump() -> Iterator[dict[str, Any]]:
@@ -65,7 +65,7 @@ def task_clump() -> Iterator[dict[str, Any]]:
         assocs = [GWAS_DIR / trait / "assoc.gwas.tsv" for trait in group_traits]
         yield {
             "name": group,
-            **tasks.clump(
+            **genotype.clump(
                 bfile=BFILE,
                 assocs=assocs,
                 output_prefix=OUT_DIR / "clump" / group,

@@ -8,9 +8,9 @@ from typing import Any, Literal
 import pandas as pd
 from doit.tools import create_folder
 
+from ncii.genotype import bfile_path
 from ncii.io import read_reml_summary
 from ncii.profile import compute_profile_ci
-from ncii.tasks.genotype import bfile_path
 
 Model = Literal["A+D", "AA", "Full"]
 

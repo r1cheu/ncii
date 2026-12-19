@@ -8,8 +8,8 @@ from bed_reader import open_bed
 from doit.tools import create_folder
 from scipy.linalg import qr
 
+from ncii.genotype import bfile_path
 from ncii.io import read_reml_summary, read_samples
-from ncii.tasks.genotype import bfile_path
 
 
 def qr_filter_columns(x: np.ndarray) -> list[int]:
