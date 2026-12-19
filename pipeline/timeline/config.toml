@@ -1,0 +1,58 @@
+[resources]
+total_cores = 24
+threads = 6
+
+# Paths relative to the repository root. Omit ridge to disable the ridge effect.
+[input]
+phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
+bfile = "data/pseudo_1127"
+gwas_dir = "data/pseudo_WA"
+sample_list = "data/WA_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
+
+[params]
+min_geno_count = 10
+clump_p1 = 1e-05
+clump_p2 = 0.0001
+het = false
+pca = 5                # Set to 0 to disable PCA.
+low_better_traits = []
+
+[traits]
+PlantHeight = 0
+PanicleLength = 2
+PanicleNeckLength = 3
+FlagLeafLength = 4
+FlagLeafWidth = 5
+PanicleNumber = 6
+StrawWeight = 9
+GrainToStrawRatio = 10
+YieldPerPlant = 11
+SeedSettingRate = 13
+TotalGrainNumberPerPanicle = 14
+FullGrainNumberPerPanicle = 15
+TotalGrainNumber = 16
+FullGrainNumber = 18
+GrainShape = 19
+HeadingDate = 25
+
+[trait_groups]
+yield = [
+    "YieldPerPlant",
+    "FullGrainNumber",
+    "FullGrainNumberPerPanicle",
+    "TotalGrainNumber",
+    "TotalGrainNumberPerPanicle",
+    "SeedSettingRate",
+    "PanicleNumber",
+]
+morph = [
+    "PlantHeight",
+    "PanicleLength",
+    "PanicleNeckLength",
+    "FlagLeafLength",
+    "FlagLeafWidth",
+    "StrawWeight",
+    "GrainToStrawRatio",
+    "GrainShape",
+    "HeadingDate",
+]
