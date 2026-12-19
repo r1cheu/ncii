@@ -10,7 +10,7 @@ from ncii.tasks.genotype import (
 )
 from ncii.tasks.heterosis import heterosis, summarize_heterosis
 from ncii.tasks.pheno import intersect_sample, remove_outlier
-from ncii.tasks.prep import prep_tasks
+from ncii.tasks.prep import PrepInputs, PrepOptions, prep_tasks
 from ncii.tasks.qtl import encode_qtl, predict_qtl
 
 __all__ = [
@@ -18,6 +18,8 @@ __all__ = [
     "GeneticComponent",
     "HeterosisMetric",
     "Model",
+    "PrepInputs",
+    "PrepOptions",
     "RemlFit",
     "bfile_path",
     "clump",

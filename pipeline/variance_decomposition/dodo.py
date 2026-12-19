@@ -20,9 +20,11 @@ SAMPLE_LIST = ROOT_DIR / INPUT["sample_list"]
 RIDGE = ROOT_DIR / INPUT["ridge"] if "ridge" in INPUT else None
 
 PARAMS = CONFIG["params"]
-MIN_GENO_COUNT = PARAMS["min_geno_count"]
-HET = PARAMS["het"]
-PCA = PARAMS["pca"]
+PREP_OPTIONS = tasks.PrepOptions(
+    min_geno_count=PARAMS["min_geno_count"],
+    num_pc=PARAMS["pca"],
+    include_het=PARAMS["het"],
+)
 MODELS: tuple[tasks.Model, ...] = tuple(PARAMS["models"])
 
 TRAITS: dict[str, int] = CONFIG["traits"]
@@ -35,21 +37,12 @@ def _trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
-def _fixed_covariates(d: Path) -> list[Path]:
-    covars: list[Path] = []
-    if PCA:
-        covars.append(d / "pca.eigenvec")
-    if HET:
-        covars.append(d / "het.het")
-    return covars
-
-
 FITS = {
     (trait, model): tasks.RemlFit(
         phenotype=_trait_dir(trait) / "pheno.tsv",
         prefix=_trait_dir(trait) / f"reml_{model}",
         grm=(_trait_dir(trait) / "grm", model),
-        fixed=tuple(_fixed_covariates(_trait_dir(trait))),
+        fixed=PREP_OPTIONS.covariates(_trait_dir(trait)),
         random_discrete=(RIDGE,) if RIDGE is not None else (),
         threads=THREADS,
     )
@@ -59,17 +52,8 @@ FITS = {
 
 
 def task_prep() -> Iterator[dict[str, Any]]:
-    yield from tasks.prep_tasks(
-        traits=TRAITS,
-        out_dir=OUT_DIR,
-        sample_list=SAMPLE_LIST,
-        phenotype=PHENOTYPE,
-        bfile=BFILE,
-        min_geno_count=MIN_GENO_COUNT,
-        num_pc=PCA,
-        include_het=HET,
-        threads=THREADS,
-    )
+    inputs = tasks.PrepInputs(sample=SAMPLE_LIST, phenotype=PHENOTYPE, bfile=BFILE)
+    yield from tasks.prep_tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
 
 
 def task_grm() -> Iterator[dict[str, Any]]:

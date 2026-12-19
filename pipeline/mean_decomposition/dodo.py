@@ -20,11 +20,13 @@ TEST_LIST = ROOT_DIR / INPUT["test_list"]
 RIDGE = ROOT_DIR / INPUT["ridge"] if "ridge" in INPUT else None
 
 PARAMS = CONFIG["params"]
-MIN_GENO_COUNT = PARAMS["min_geno_count"]
+PREP_OPTIONS = tasks.PrepOptions(
+    min_geno_count=PARAMS["min_geno_count"],
+    num_pc=PARAMS["pca"],
+    include_het=PARAMS["het"],
+)
 CLUMP_P1 = PARAMS["clump_p1"]
 CLUMP_P2 = PARAMS["clump_p2"]
-HET = PARAMS["het"]
-PCA = PARAMS["pca"]
 LOW_BETTER_TRAITS = set(PARAMS["low_better_traits"])
 
 TRAITS: dict[str, int] = CONFIG["traits"]
@@ -37,20 +39,14 @@ def _trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
-def _fixed_covariates(trait_dir: Path) -> list[Path]:
-    covars: list[Path] = []
-    if PCA:
-        covars.append(trait_dir / "pca.eigenvec")
-    if HET:
-        covars.append(trait_dir / "het.het")
-    return covars
-
-
 FITS = {
     trait: tasks.RemlFit(
         phenotype=_trait_dir(trait) / "pheno.tsv",
         prefix=_trait_dir(trait) / "reml",
-        fixed=(_trait_dir(trait) / "qtl.tsv", *_fixed_covariates(_trait_dir(trait))),
+        fixed=(
+            _trait_dir(trait) / "qtl.tsv",
+            *PREP_OPTIONS.covariates(_trait_dir(trait)),
+        ),
         random_discrete=(RIDGE,) if RIDGE is not None else (),
         threads=THREADS,
         transform="none",
@@ -60,17 +56,8 @@ FITS = {
 
 
 def task_prep() -> Iterator[dict[str, Any]]:
-    yield from tasks.prep_tasks(
-        traits=TRAITS,
-        out_dir=OUT_DIR,
-        sample_list=TRAIN_LIST,
-        phenotype=PHENOTYPE,
-        bfile=BFILE,
-        min_geno_count=MIN_GENO_COUNT,
-        num_pc=PCA,
-        include_het=HET,
-        threads=THREADS,
-    )
+    inputs = tasks.PrepInputs(sample=TRAIN_LIST, phenotype=PHENOTYPE, bfile=BFILE)
+    yield from tasks.prep_tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
 
 
 def task_clump() -> Iterator[dict[str, Any]]:
