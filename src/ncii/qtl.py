@@ -5,9 +5,11 @@ import gelexy
 import numpy as np
 import pandas as pd
 from bed_reader import open_bed
+from doit.tools import create_folder
 from scipy.linalg import qr
 
 from ncii.io import read_reml_summary, read_samples
+from ncii.tasks.genotype import bfile_path
 
 
 def qr_filter_columns(x: np.ndarray) -> list[int]:
@@ -66,79 +68,124 @@ def read_dosage(
     return snp_ids, fids, iids, dosages
 
 
-def encode_qtl(
-    bfile: Path | str,
-    clump: Path | str,
-    lut_path: Path | str,
-    sample: Path | str | None = None,
-    *,
-    snps_path: Path | str | None = None,
-) -> pd.DataFrame:
-    """Encode clumped SNPs with gelexy AD, save LUT, and drop collinear columns."""
-    snp_ids, fids, iids, dosages = read_dosage(
-        bfile, clump=clump, samples=sample, skip_missing_snps=True
-    )
+def _prediction_files(prefix: Path | str) -> tuple[Path, Path]:
+    return Path(f"{prefix}.lut"), Path(f"{prefix}.snps")
 
-    option = gelexy.EncodingOption(
-        parameterization=gelexy.Parameterization.Statistical,
-        frequencies=gelexy.GenotypeFrequencies.Observed,
-        scaling=gelexy.Scaling.Center,
-    )
-    encoded = gelexy.encode(
-        dosages,
-        gelexy.GeneticMode.A | gelexy.GeneticMode.D,
-        option,
-        save_lut=Path(lut_path),
-    )
-    if snps_path is not None:
+
+def encode(
+    clump: Path | str,
+    bfile: Path | str,
+    output_prefix: Path | str,
+    *,
+    sample: Path | str | None = None,
+) -> dict[str, Any]:
+    """Build a doit task dict encoding clumped SNPs and saving the LUT."""
+    clump_path = Path(clump)
+    out = Path(output_prefix)
+    tsv_path = Path(f"{out}.tsv")
+    lut_path, snps_path = _prediction_files(out)
+    file_dep = [clump_path, *bfile_path(bfile)]
+    sample_path = Path(sample) if sample is not None else None
+    if sample_path is not None:
+        file_dep.append(sample_path)
+
+    def _run() -> None:
+        snp_ids, fids, iids, dosages = read_dosage(
+            bfile, clump=clump_path, samples=sample_path, skip_missing_snps=True
+        )
+
+        option = gelexy.EncodingOption(
+            parameterization=gelexy.Parameterization.Statistical,
+            frequencies=gelexy.GenotypeFrequencies.Observed,
+            scaling=gelexy.Scaling.Center,
+        )
+        encoded = gelexy.encode(
+            dosages,
+            gelexy.GeneticMode.A | gelexy.GeneticMode.D,
+            option,
+            save_lut=lut_path,
+        )
         pd.DataFrame({"ID": snp_ids}).to_csv(snps_path, sep="\t", index=False)
 
-    mat_a = encoded[gelexy.GeneticMode.A]
-    mat_d = encoded[gelexy.GeneticMode.D]
-    n_snps = len(snp_ids)
-    kept = qr_filter_columns(np.hstack([mat_a, mat_d]))
-    a_kept = [idx for idx in kept if idx < n_snps]
-    d_kept = [idx - n_snps for idx in kept if idx >= n_snps]
+        mat_a = encoded[gelexy.GeneticMode.A]
+        mat_d = encoded[gelexy.GeneticMode.D]
+        n_snps = len(snp_ids)
+        kept = qr_filter_columns(np.hstack([mat_a, mat_d]))
+        a_kept = [idx for idx in kept if idx < n_snps]
+        d_kept = [idx - n_snps for idx in kept if idx >= n_snps]
 
-    data: dict[str, Any] = {"FID": fids, "IID": iids}
-    for idx in a_kept:
-        data[f"A_{snp_ids[idx]}"] = mat_a[:, idx]
-    for idx in d_kept:
-        data[f"D_{snp_ids[idx]}"] = mat_d[:, idx]
-    return pd.DataFrame(data)
+        data: dict[str, Any] = {"FID": fids, "IID": iids}
+        for idx in a_kept:
+            data[f"A_{snp_ids[idx]}"] = mat_a[:, idx]
+        for idx in d_kept:
+            data[f"D_{snp_ids[idx]}"] = mat_d[:, idx]
+        pd.DataFrame(data).to_csv(tsv_path, sep="\t", index=False)
 
-
-def predict_qtl(
-    bfile: Path | str,
-    snps: Path | str,
-    summary: Path | str,
-    lut: Path | str,
-    sample: Path | str | None = None,
-) -> pd.DataFrame:
-    """Predict additive and dominance fixed-effect GEBVs using trained LUT."""
-    snp_ids, fids, iids, dosages = read_dosage(bfile, clump=snps, samples=sample)
-    summary_data = read_reml_summary(summary)
-
-    encoded = gelexy.encode(
-        dosages,
-        gelexy.GeneticMode.A | gelexy.GeneticMode.D,
-        Path(lut),
-    )
-    fixed = summary_data.fixed_effects
-    gebv = {
-        "A": np.zeros(len(fids), dtype=np.float64),
-        "D": np.zeros(len(fids), dtype=np.float64),
+    return {
+        "file_dep": file_dep,
+        "targets": [tsv_path, lut_path, snps_path],
+        "actions": [
+            (create_folder, [out.parent]),
+            _run,
+        ],
+        "clean": True,
     }
 
-    for mode, prefix in (
-        (gelexy.GeneticMode.A, "A"),
-        (gelexy.GeneticMode.D, "D"),
-    ):
-        terms = [f"{prefix}_{snp_id}" for snp_id in snp_ids]
-        coef = np.array(
-            [float(fixed[term]) if term in fixed.index else 0.0 for term in terms],
-            dtype=np.float64,
-        )
-        gebv[prefix] = encoded[mode] @ coef
 
-    return pd.DataFrame({"FID": fids, "IID": iids, **gebv})
+def predict(
+    bfile: Path | str,
+    qtl_prefix: Path | str,
+    summary: Path | str,
+    output: Path | str,
+    *,
+    sample: Path | str | None = None,
+) -> dict[str, Any]:
+    """Build a doit task dict predicting additive and dominance GEBVs."""
+    out = Path(output)
+    lut_path, snps_path = _prediction_files(qtl_prefix)
+    summary_path = Path(summary)
+    file_dep = [*bfile_path(bfile), summary_path, lut_path, snps_path]
+    sample_path = Path(sample) if sample is not None else None
+    if sample_path is not None:
+        file_dep.append(sample_path)
+
+    def _run() -> None:
+        snp_ids, fids, iids, dosages = read_dosage(
+            bfile, clump=snps_path, samples=sample_path
+        )
+        fixed = read_reml_summary(summary_path).fixed_effects
+
+        encoded = gelexy.encode(
+            dosages,
+            gelexy.GeneticMode.A | gelexy.GeneticMode.D,
+            lut_path,
+        )
+        gebv = {
+            "A": np.zeros(len(fids), dtype=np.float64),
+            "D": np.zeros(len(fids), dtype=np.float64),
+        }
+
+        for mode, prefix in (
+            (gelexy.GeneticMode.A, "A"),
+            (gelexy.GeneticMode.D, "D"),
+        ):
+            terms = [f"{prefix}_{snp_id}" for snp_id in snp_ids]
+            coef = np.array(
+                [float(fixed[term]) if term in fixed.index else 0.0 for term in terms],
+                dtype=np.float64,
+            )
+            gebv[prefix] = encoded[mode] @ coef
+
+        pd.DataFrame({"FID": fids, "IID": iids, **gebv}).to_csv(
+            out, sep="\t", index=False
+        )
+
+    return {
+        "file_dep": file_dep,
+        "targets": [out],
+        "actions": [
+            (create_folder, [out.parent]),
+            _run,
+        ],
+        "clean": True,
+    }

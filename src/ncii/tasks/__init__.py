@@ -11,7 +11,6 @@ from ncii.tasks.genotype import (
 from ncii.tasks.heterosis import heterosis, summarize_heterosis
 from ncii.tasks.pheno import intersect_sample, remove_outlier
 from ncii.tasks.prep import PrepInputs, PrepOptions, prep_tasks
-from ncii.tasks.qtl import encode_qtl, predict_qtl
 
 __all__ = [
     "BetterParentMode",
@@ -23,7 +22,6 @@ __all__ = [
     "RemlFit",
     "bfile_path",
     "clump",
-    "encode_qtl",
     "filter_geno_count",
     "grm",
     "grm_path",
@@ -32,7 +30,6 @@ __all__ = [
     "intersect_sample",
     "ld_prune",
     "pca",
-    "predict_qtl",
     "prep_tasks",
     "remove_outlier",
     "summarize_heterosis",

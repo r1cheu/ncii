@@ -4,7 +4,7 @@ from typing import Any
 
 import plot
 
-from ncii import tasks
+from ncii import qtl, tasks
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -83,7 +83,7 @@ def task_encode() -> Iterator[dict[str, Any]]:
             trait_dir = _trait_dir(trait)
             yield {
                 "name": trait,
-                **tasks.encode_qtl(
+                **qtl.encode(
                     clump=clump_path,
                     bfile=trait_dir / "filtered",
                     output_prefix=trait_dir / "qtl",
@@ -101,11 +101,10 @@ def task_predict() -> Iterator[dict[str, Any]]:
         trait_dir = _trait_dir(trait)
         yield {
             "name": trait,
-            **tasks.predict_qtl(
+            **qtl.predict(
                 bfile=BFILE,
-                snps=trait_dir / "qtl.snps",
+                qtl_prefix=trait_dir / "qtl",
                 summary=FITS[trait].summary,
-                lut=trait_dir / "qtl.lut",
                 output=trait_dir / "pred.tsv",
             ),
         }
