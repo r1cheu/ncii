@@ -19,18 +19,25 @@ def encode_qtl(
     out = Path(output_prefix)
     tsv_path = Path(f"{out}.tsv")
     lut_path = Path(f"{out}.lut")
+    snps_path = Path(f"{out}.snps")
     file_dep = [clump_path, *bfile_path(bfile)]
     sample_path = Path(sample) if sample is not None else None
     if sample_path is not None:
         file_dep.append(sample_path)
 
     def _run() -> None:
-        df = _encode_qtl(bfile, clump=clump_path, lut_path=lut_path, sample=sample_path)
+        df = _encode_qtl(
+            bfile,
+            clump=clump_path,
+            lut_path=lut_path,
+            sample=sample_path,
+            snps_path=snps_path,
+        )
         df.to_csv(tsv_path, sep="\t", index=False)
 
     return {
         "file_dep": file_dep,
-        "targets": [tsv_path, lut_path],
+        "targets": [tsv_path, lut_path, snps_path],
         "actions": [
             (create_folder, [out.parent]),
             _run,
@@ -41,7 +48,7 @@ def encode_qtl(
 
 def predict_qtl(
     bfile: Path | str,
-    clump: Path | str,
+    snps: Path | str,
     summary: Path | str,
     lut: Path | str,
     output: Path | str,
@@ -50,9 +57,9 @@ def predict_qtl(
     """Build a doit task dict predicting additive and dominance GEBVs."""
     out = Path(output)
     lut_path = Path(lut)
-    clump_path = Path(clump)
+    snps_path = Path(snps)
     summary_path = Path(summary)
-    file_dep = [*bfile_path(bfile), summary_path, lut_path, clump_path]
+    file_dep = [*bfile_path(bfile), summary_path, lut_path, snps_path]
     sample_path = Path(sample) if sample is not None else None
     if sample_path is not None:
         file_dep.append(sample_path)
@@ -60,7 +67,7 @@ def predict_qtl(
     def _run() -> None:
         df = _predict_qtl(
             bfile=bfile,
-            clump=clump_path,
+            snps=snps_path,
             summary=summary_path,
             lut=lut_path,
             sample=sample_path,

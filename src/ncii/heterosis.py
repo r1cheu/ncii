@@ -41,6 +41,7 @@ _HETEROSIS_COLUMNS: tuple[str, ...] = (
     "IID",
     "metric",
     "obs",
+    "obs_ref",
     *(component.pred_column for component in GeneticComponent),
 )
 
@@ -53,7 +54,6 @@ _SUMMARY_COLUMNS: tuple[str, ...] = (
     "pred_mean",
     "mean_ratio",
     "corr",
-    "r2",
 )
 
 
@@ -122,7 +122,7 @@ def compute_heterosis(
                     father_wins = both_obs & (obs.father < obs.mother)
                 tied = both_obs & (obs.mother == obs.father)
 
-                def diff_better(
+                def pick_obs_better(
                     triplet: _Triplet,
                     mother_mask: np.ndarray = mother_wins,
                     father_mask: np.ndarray = father_wins,
@@ -131,22 +131,24 @@ def compute_heterosis(
                     selected = np.full(len(triplet.f1), np.nan, dtype=np.float64)
                     selected = np.where(mother_mask, triplet.mother, selected)
                     selected = np.where(father_mask, triplet.father, selected)
-                    selected = np.where(
+                    return np.where(
                         tied_mask, 0.5 * (triplet.mother + triplet.father), selected
                     )
-                    return triplet.f1 - selected
 
-                obs_heterosis = diff_better(obs)
-                pred_additive = diff_better(additive)
-                pred_dominance = diff_better(dominance)
+                obs_ref = pick_obs_better(obs)
+                obs_heterosis = obs.f1 - obs_ref
+                pred_additive = additive.f1 - pick_obs_better(additive)
+                pred_dominance = dominance.f1 - pick_obs_better(dominance)
             case HeterosisMetric.MPH:
-                obs_heterosis = obs.f1 - 0.5 * (obs.mother + obs.father)
+                obs_ref = 0.5 * (obs.mother + obs.father)
+                obs_heterosis = obs.f1 - obs_ref
                 pred_additive = additive.f1 - 0.5 * (additive.mother + additive.father)
                 pred_dominance = dominance.f1 - 0.5 * (
                     dominance.mother + dominance.father
                 )
             case HeterosisMetric.BFH:
-                obs_heterosis = obs.f1 - obs.father
+                obs_ref = obs.father
+                obs_heterosis = obs.f1 - obs_ref
                 pred_additive = additive.f1 - additive.father
                 pred_dominance = dominance.f1 - dominance.father
 
@@ -156,6 +158,7 @@ def compute_heterosis(
                 "IID": hybrids["IID"].to_numpy(),
                 "metric": metric,
                 "obs": obs_heterosis,
+                "obs_ref": obs_ref,
                 GeneticComponent.A.pred_column: pred_additive,
                 GeneticComponent.D.pred_column: pred_dominance,
                 GeneticComponent.AD.pred_column: pred_additive + pred_dominance,
@@ -169,7 +172,7 @@ def compute_heterosis(
 def summarize_heterosis(
     heterosis_paths: Mapping[str, Path | str],
 ) -> pd.DataFrame:
-    """Aggregate mean ratio, correlation, and r2 across traits and metrics."""
+    """Aggregate mean ratio and correlation across traits and metrics."""
     rows: list[dict[str, object]] = []
     for trait, path in heterosis_paths.items():
         heterosis_df = pd.read_table(
@@ -182,7 +185,7 @@ def summarize_heterosis(
                 sub = group[["obs", pred_col]].dropna()
                 count = len(sub)
                 if count == 0:
-                    obs_mean = pred_mean = mean_ratio = corr = r2 = np.nan
+                    obs_mean = pred_mean = mean_ratio = corr = np.nan
                 else:
                     obs_arr = sub["obs"].to_numpy(dtype=np.float64)
                     pred_arr = sub[pred_col].to_numpy(dtype=np.float64)
@@ -191,10 +194,8 @@ def summarize_heterosis(
                     mean_ratio = pred_mean / obs_mean if obs_mean != 0.0 else np.nan
                     if count >= 2 and obs_arr.std() > 0.0 and pred_arr.std() > 0.0:
                         corr = float(np.corrcoef(obs_arr, pred_arr)[0, 1])
-                        r2 = corr * corr
                     else:
                         corr = np.nan
-                        r2 = np.nan
                 rows.append(
                     {
                         "trait": trait,
@@ -205,7 +206,6 @@ def summarize_heterosis(
                         "pred_mean": pred_mean,
                         "mean_ratio": mean_ratio,
                         "corr": corr,
-                        "r2": r2,
                     }
                 )
     return pd.DataFrame(rows, columns=list(_SUMMARY_COLUMNS))

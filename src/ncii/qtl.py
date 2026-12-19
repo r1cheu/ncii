@@ -27,8 +27,10 @@ def read_dosage(
     bfile: Path | str,
     clump: Path | str | None = None,
     samples: Path | str | None = None,
+    *,
+    skip_missing_snps: bool = False,
 ) -> tuple[list[str], np.ndarray, np.ndarray, np.ndarray]:
-    """Read dosages for clumped SNPs, optionally keeping listed samples."""
+    """Read dosages in list order; prediction requires every SNP in the LUT."""
     bed_path = Path(f"{bfile}.bed")
     with open_bed(bed_path) as bed:
         if clump is not None:
@@ -41,8 +43,8 @@ def read_dosage(
             keep = set(zip(sample_df["FID"], sample_df["IID"], strict=True))
             sample_idx: np.ndarray | slice = np.array(
                 [
-                    i
-                    for i, pair in enumerate(zip(bed.fid, bed.iid, strict=True))
+                    idx
+                    for idx, pair in enumerate(zip(bed.fid, bed.iid, strict=True))
                     if pair in keep
                 ],
                 dtype=np.intp,
@@ -54,8 +56,12 @@ def read_dosage(
             fids = bed.fid
             iids = bed.iid
 
-        sid_to_idx = {sid: i for i, sid in enumerate(bed.sid)}
-        snp_idx = np.array([sid_to_idx[s] for s in snp_ids], dtype=np.intp)
+        sid_to_idx = {sid: idx for idx, sid in enumerate(bed.sid)}
+        if skip_missing_snps:
+            snp_ids = [sid for sid in snp_ids if sid in sid_to_idx]
+        if not snp_ids:
+            raise ValueError(f"No matching SNPs found in {bed_path}")
+        snp_idx = np.array([sid_to_idx[snp_id] for snp_id in snp_ids], dtype=np.intp)
         dosages = bed.read((sample_idx, snp_idx), dtype="float64")
     return snp_ids, fids, iids, dosages
 
@@ -65,9 +71,13 @@ def encode_qtl(
     clump: Path | str,
     lut_path: Path | str,
     sample: Path | str | None = None,
+    *,
+    snps_path: Path | str | None = None,
 ) -> pd.DataFrame:
     """Encode clumped SNPs with gelexy AD, save LUT, and drop collinear columns."""
-    snp_ids, fids, iids, dosages = read_dosage(bfile, clump=clump, samples=sample)
+    snp_ids, fids, iids, dosages = read_dosage(
+        bfile, clump=clump, samples=sample, skip_missing_snps=True
+    )
 
     option = gelexy.EncodingOption(
         parameterization=gelexy.Parameterization.Statistical,
@@ -80,12 +90,15 @@ def encode_qtl(
         option,
         save_lut=Path(lut_path),
     )
+    if snps_path is not None:
+        pd.DataFrame({"ID": snp_ids}).to_csv(snps_path, sep="\t", index=False)
+
     mat_a = encoded[gelexy.GeneticMode.A]
     mat_d = encoded[gelexy.GeneticMode.D]
     n_snps = len(snp_ids)
     kept = qr_filter_columns(np.hstack([mat_a, mat_d]))
-    a_kept = [i for i in kept if i < n_snps]
-    d_kept = [i - n_snps for i in kept if i >= n_snps]
+    a_kept = [idx for idx in kept if idx < n_snps]
+    d_kept = [idx - n_snps for idx in kept if idx >= n_snps]
 
     data: dict[str, Any] = {"FID": fids, "IID": iids}
     for idx in a_kept:
@@ -97,13 +110,13 @@ def encode_qtl(
 
 def predict_qtl(
     bfile: Path | str,
-    clump: Path | str,
+    snps: Path | str,
     summary: Path | str,
     lut: Path | str,
     sample: Path | str | None = None,
 ) -> pd.DataFrame:
     """Predict additive and dominance fixed-effect GEBVs using trained LUT."""
-    snp_ids, fids, iids, dosages = read_dosage(bfile, clump=clump, samples=sample)
+    snp_ids, fids, iids, dosages = read_dosage(bfile, clump=snps, samples=sample)
     summary_data = read_reml_summary(summary)
 
     encoded = gelexy.encode(

@@ -5,7 +5,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from bed_reader import open_bed
-from doit.tools import create_folder
+from doit.tools import config_changed, create_folder
 
 
 def bfile_path(prefix: Path | str) -> list[Path]:
@@ -242,6 +242,9 @@ def clump(
     assocs: Sequence[Path | str],
     output_prefix: Path | str,
     threads: int = 12,
+    *,
+    clump_p1: float = 1e-5,
+    clump_p2: float = 1e-4,
 ) -> dict[str, Any]:
     """Build a doit task dict for LD clumping via plink2."""
     assoc_paths = [Path(a) for a in assocs]
@@ -256,9 +259,9 @@ def clump(
         "--clump-p-field",
         "P_AD",
         "--clump-p1",
-        "1e-6",
+        str(clump_p1),
         "--clump-p2",
-        "1e-4",
+        str(clump_p2),
         "--clump-r2",
         "0.2",
         "--clump-kb",
@@ -270,6 +273,7 @@ def clump(
     ]
     return {
         "file_dep": [*bfile_path(bfile), *assoc_paths],
+        "uptodate": [config_changed({"clump_p1": clump_p1, "clump_p2": clump_p2})],
         "targets": [out_file],
         "actions": [
             (create_folder, [out_file.parent]),

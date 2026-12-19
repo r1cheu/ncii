@@ -21,6 +21,7 @@ DOIT_CONFIG = {
     "dep_file": str(ROOT_DIR / f".doit.db.var_decomp.{TAG}"),
     "num_process": WORKERS,
     "par_type": "thread",
+    "check_file_uptodate": "timestamp",
 }
 
 PHENOTYPE = DATA_DIR / "sh_f1_restorer_new_replaced.phen"

@@ -2,9 +2,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import plot
+
 from ncii import tasks
 
-TAG: str = "WA"
+TAG: str = "WA_train_pseudo"
 ROOT_DIR = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT_DIR / "data"
 OUT_DIR = ROOT_DIR / "results/mean_decomposition" / TAG
@@ -17,18 +19,21 @@ DOIT_CONFIG = {
     "dep_file": str(ROOT_DIR / f".doit.db.mean_decomposition.{TAG}"),
     "num_process": WORKERS,
     "par_type": "thread",
+    "check_file_uptodate": "timestamp",
 }
 
-PHENOTYPE = DATA_DIR / "gs/f1_restorer.phen"
-BFILE = DATA_DIR / "gs/v8223_gs3_filled_xian_subset"
-GWAS_DIR = DATA_DIR / "gwas"
-TRAIN_LIST = DATA_DIR / "gs/wa_train.list"
-TEST_LIST = DATA_DIR / "gs/wa_test.list"
+PHENOTYPE = DATA_DIR / "sh_f1_restorer_maintainer_GSID.tsv"
+BFILE = DATA_DIR / "pseudo_1127"
+GWAS_DIR = DATA_DIR / "pseudo_WA"
+TRAIN_LIST = DATA_DIR / "wa_train_GSID.list"
+TEST_LIST = DATA_DIR / "wa_test_GSID.list"
 
 MIN_GENO_COUNT: int = 10
+CLUMP_P1: float = 1e-5
+CLUMP_P2: float = 1e-4
 HET: bool = False
 PCA: int | None = 5
-RIDGE: Path | None = DATA_DIR / "gs/songjiang2025_ridge.tsv"
+RIDGE: Path | None = DATA_DIR / "songjiang2025_ridge_GSID.tsv"
 LOW_BETTER_TRAITS: set[str] = set()
 
 TRAITS: dict[str, int] = {
@@ -110,6 +115,8 @@ def task_clump() -> Iterator[dict[str, Any]]:
                 bfile=BFILE,
                 assocs=assocs,
                 output_prefix=OUT_DIR / "clump" / group,
+                clump_p1=CLUMP_P1,
+                clump_p2=CLUMP_P2,
                 threads=THREADS,
             ),
         }
@@ -124,9 +131,8 @@ def task_encode() -> Iterator[dict[str, Any]]:
                 "name": trait,
                 **tasks.encode_qtl(
                     clump=clump_path,
-                    bfile=BFILE,
+                    bfile=trait_dir / "filtered",
                     output_prefix=trait_dir / "qtl",
-                    sample=trait_dir / "sample.tsv",
                 ),
             }
 
@@ -149,20 +155,18 @@ def task_reml() -> Iterator[dict[str, Any]]:
 
 
 def task_predict() -> Iterator[dict[str, Any]]:
-    for group, traits in TRAIT_GROUPS.items():
-        clump_path = OUT_DIR / "clump" / f"{group}.clumps"
-        for trait in traits:
-            trait_dir = _trait_dir(trait)
-            yield {
-                "name": trait,
-                **tasks.predict_qtl(
-                    bfile=BFILE,
-                    clump=clump_path,
-                    summary=trait_dir / "reml.summary",
-                    lut=trait_dir / "qtl.lut",
-                    output=trait_dir / "pred.tsv",
-                ),
-            }
+    for trait in TRAITS:
+        trait_dir = _trait_dir(trait)
+        yield {
+            "name": trait,
+            **tasks.predict_qtl(
+                bfile=BFILE,
+                snps=trait_dir / "qtl.snps",
+                summary=trait_dir / "reml.summary",
+                lut=trait_dir / "qtl.lut",
+                output=trait_dir / "pred.tsv",
+            ),
+        }
 
 
 def task_heterosis() -> Iterator[dict[str, Any]]:
@@ -192,3 +196,21 @@ def task_summary_heterosis() -> dict[str, Any]:
         heterosis_paths=heterosis_paths,
         output=OUT_DIR / "heterosis_summary.tsv",
     )
+
+
+def task_plot_heterosis() -> Iterator[dict[str, Any]]:
+    heterosis_paths = {trait: _trait_dir(trait) / "heterosis.tsv" for trait in TRAITS}
+    summary_path = OUT_DIR / "heterosis_summary.tsv"
+    for metric in tasks.HeterosisMetric:
+        for group, group_traits in TRAIT_GROUPS.items():
+            yield {
+                "name": f"{metric}_{group}",
+                **plot.heterosis_decomposition(
+                    summary_path=summary_path,
+                    heterosis_paths=heterosis_paths,
+                    traits=group_traits,
+                    metric=metric,
+                    output_prefix=OUT_DIR / "plots" / f"heterosis_{metric}_{group}",
+                    group=group,
+                ),
+            }
