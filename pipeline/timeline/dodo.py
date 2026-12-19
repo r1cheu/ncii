@@ -5,7 +5,7 @@ from typing import Any
 import pandas as pd
 import statsmodels.formula.api as smf
 
-from ncii import gelex, genotype, prep, qtl
+from ncii import genotype, prep, qtl
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -24,6 +24,8 @@ PREP_OPTIONS = prep.PrepOptions(
     num_pc=PARAMS["pca"],
     include_het=PARAMS["het"],
 )
+CLUMP_PREFIX = OUT_DIR / "clump" / "all"
+QTL_BFILE = OUT_DIR / "clump" / "qtl"
 CLUMP_P1 = PARAMS["clump_p1"]
 CLUMP_P2 = PARAMS["clump_p2"]
 LOW_BETTER_TRAITS = set(PARAMS["low_better_traits"])
@@ -45,75 +47,45 @@ def _trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
-FITS = {
-    trait: gelex.RemlFit(
-        phenotype=_trait_dir(trait) / "pheno.tsv",
-        prefix=_trait_dir(trait) / "reml",
-        fixed=(
-            _trait_dir(trait) / "qtl.tsv",
-            *PREP_OPTIONS.covariates(_trait_dir(trait)),
-        ),
-        threads=THREADS,
-        transform="none",
-    )
-    for trait in TRAITS
-}
-
-
 def task_prep() -> Iterator[dict[str, Any]]:
     inputs = prep.PrepInputs(sample=SAMPLE_LIST, phenotype=PHENOTYPE, bfile=BFILE)
     yield from prep.tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
 
 
-def task_clump() -> Iterator[dict[str, Any]]:
-    for group, group_traits in TRAIT_GROUPS.items():
-        assocs = [GWAS_DIR / trait / "assoc.gwas.tsv" for trait in group_traits]
-        yield {
-            "name": group,
-            **genotype.clump(
-                bfile=BFILE,
-                assocs=assocs,
-                output_prefix=OUT_DIR / "clump" / group,
-                clump_p1=CLUMP_P1,
-                clump_p2=CLUMP_P2,
-                threads=THREADS,
-            ),
-        }
+def task_clump() -> dict[str, Any]:
+    return genotype.clump(
+        bfile=BFILE,
+        assocs=[GWAS_DIR / trait / "assoc.gwas.tsv" for trait in TRAITS],
+        output_prefix=CLUMP_PREFIX,
+        clump_p1=CLUMP_P1,
+        clump_p2=CLUMP_P2,
+        threads=THREADS,
+    )
 
 
-def task_encode() -> Iterator[dict[str, Any]]:
-    for group, traits in TRAIT_GROUPS.items():
-        clump_path = OUT_DIR / "clump" / f"{group}.clumps"
-        for trait in traits:
-            trait_dir = _trait_dir(trait)
-            yield {
-                "name": trait,
-                **qtl.encode(
-                    clump=clump_path,
-                    bfile=trait_dir / "filtered",
-                    output_prefix=trait_dir / "qtl",
-                ),
-            }
+def task_extract_qtl() -> dict[str, Any]:
+    return qtl.extract(
+        bfile=BFILE,
+        clump=CLUMP_PREFIX.with_suffix(".clumps"),
+        output_prefix=QTL_BFILE,
+        sample=SAMPLE_LIST,
+        threads=THREADS,
+    )
 
 
-def task_reml() -> Iterator[dict[str, Any]]:
-    for trait, fit in FITS.items():
-        yield {"name": trait, **fit.task()}
+def task_train() -> Iterator[dict[str, Any]]:
+    yield from qtl.train(
+        TRAITS,
+        OUT_DIR,
+        QTL_BFILE,
+        PREP_OPTIONS,
+        mcmc=CONFIG["mcmc"],
+        threads=THREADS,
+    )
 
 
 def task_predict() -> Iterator[dict[str, Any]]:
-    for trait in TRAITS:
-        trait_dir = _trait_dir(trait)
-        yield {
-            "name": trait,
-            **qtl.predict(
-                bfile=BFILE,
-                qtl_prefix=trait_dir / "qtl",
-                summary=FITS[trait].summary,
-                output=trait_dir / "pred.tsv",
-                sample=SAMPLE_LIST,
-            ),
-        }
+    yield from qtl.predict(TRAITS, OUT_DIR, QTL_BFILE)
 
 
 def task_regression() -> Iterator[dict[str, Any]]:

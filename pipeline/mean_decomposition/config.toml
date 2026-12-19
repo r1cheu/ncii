@@ -12,12 +12,18 @@ test_list = "data/wa_test_GSID.list"
 ridge = "data/songjiang2025_ridge_GSID.tsv"
 
 [params]
+random_pve = 0.1  # Prior variance fraction for ridge when enabled.
 min_geno_count = 10
 clump_p1 = 1e-05
 clump_p2 = 0.0001
 het = false
 pca = 5  # Set to 0 to disable PCA.
 low_better_traits = []
+
+[mcmc]
+iters = 50000
+burn_in = 10000
+thin = 10
 
 [traits]
 PlantHeight = 0

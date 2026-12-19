@@ -17,6 +17,11 @@ het = false
 pca = 5                # Set to 0 to disable PCA.
 low_better_traits = []
 
+[mcmc]
+iters = 50000
+burn_in = 10000
+thin = 10
+
 [traits]
 PlantHeight = 0
 PanicleLength = 2
