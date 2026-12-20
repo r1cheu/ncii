@@ -20,10 +20,10 @@ THREADS = CONFIG["resources"]["threads"]
 INPUT = CONFIG["input"]
 PHENOTYPE = ROOT_DIR / INPUT["phenotype"]
 BFILE = ROOT_DIR / INPUT["bfile"]
-GWAS_DIR = ROOT_DIR / INPUT["gwas_dir"]
 SAMPLE_LIST = ROOT_DIR / INPUT["sample_list"]
 
 PARAMS = CONFIG["params"]
+MARKER_MODE = qtl.MarkerMode(PARAMS.get("marker_mode", "qtl"))
 YEAR_MODE = PARAMS["year_mode"]
 if YEAR_MODE not in {"parent", "f1"}:
     raise ValueError("year_mode must be 'parent' or 'f1'")
@@ -33,10 +33,6 @@ PREP_OPTIONS = prep.PrepOptions(
     num_pc=PARAMS["pca"],
     include_het=PARAMS["het"],
 )
-CLUMP_PREFIX = OUT_DIR / "clump" / "all"
-QTL_BFILE = OUT_DIR / "clump" / "qtl"
-CLUMP_P1 = PARAMS["clump_p1"]
-CLUMP_P2 = PARAMS["clump_p2"]
 
 TRAITS: dict[str, int] = CONFIG["traits"]
 TRAIT_GROUPS = {
@@ -77,41 +73,35 @@ def task_prep() -> Iterator[dict[str, Any]]:
     yield from prep.tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
 
 
-def task_clump() -> dict[str, Any]:
-    return genotype.clump(
-        bfile=BFILE,
-        assocs=[GWAS_DIR / trait / "assoc.gwas.tsv" for trait in TRAITS],
-        output_prefix=CLUMP_PREFIX,
-        sample=SAMPLE_LIST if F1 else None,
-        clump_p1=CLUMP_P1,
-        clump_p2=CLUMP_P2,
-        threads=THREADS,
-    )
+def task_markers() -> Iterator[dict[str, Any]]:
+    clump = None
+    if MARKER_MODE == qtl.MarkerMode.QTL:
+        gwas = ROOT_DIR / INPUT["gwas_dir"]
+        prefix = OUT_DIR / "clump" / "all"
+        clump = prefix.with_suffix(".clumps")
+        yield {
+            "basename": "clump",
+            **genotype.clump(
+                bfile=BFILE,
+                assocs=[gwas / trait / "assoc.gwas.tsv" for trait in TRAITS],
+                output_prefix=prefix,
+                sample=SAMPLE_LIST if F1 else None,
+                clump_p1=PARAMS["clump_p1"],
+                clump_p2=PARAMS["clump_p2"],
+                threads=THREADS,
+            ),
+        }
 
-
-def task_extract_qtl() -> dict[str, Any]:
-    return qtl.extract(
-        bfile=BFILE,
-        clump=CLUMP_PREFIX.with_suffix(".clumps"),
-        output_prefix=QTL_BFILE,
-        sample=SAMPLE_LIST,
-        threads=THREADS,
-    )
-
-
-def task_train() -> Iterator[dict[str, Any]]:
-    yield from qtl.train(
+    yield from qtl.tasks(
         TRAITS,
         OUT_DIR,
-        QTL_BFILE,
+        BFILE,
         PREP_OPTIONS,
+        clump=clump,
+        sample=SAMPLE_LIST,
         mcmc=CONFIG["mcmc"],
         threads=THREADS,
     )
-
-
-def task_predict() -> Iterator[dict[str, Any]]:
-    yield from qtl.predict(TRAITS, OUT_DIR, QTL_BFILE)
 
 
 def task_regression() -> Iterator[dict[str, Any]]:

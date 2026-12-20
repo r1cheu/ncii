@@ -10,6 +10,7 @@ gwas_dir = "data/v8223_pseudo_indica_train_tl"
 sample_list = "data/TL_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
 
 [params]
+marker_mode = "qtl"  # qtl | genome (LD-pruned SNPs per trait)
 year_mode = "parent"
 min_geno_count = 10
 clump_p1 = 1e-05

@@ -10,6 +10,7 @@ gwas_dir = "data/v2839_indica_WA_TL"
 sample_list = "data/v2839_TL_indica.list"
 
 [params]
+marker_mode = "qtl"  # qtl | genome (LD-pruned SNPs per trait)
 year_mode = "f1"
 min_geno_count = 10
 clump_p1 = 1e-05

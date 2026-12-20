@@ -12,6 +12,7 @@ test_list = "data/tl_test_GSID.list"
 ridge = "data/songjiang2025_ridge_GSID.tsv"
 
 [params]
+marker_mode = "qtl"  # qtl | genome (LD-pruned SNPs per trait)
 random_pve = 0.1       # Prior variance fraction for ridge when enabled.
 min_geno_count = 10
 clump_p1 = 1e-05

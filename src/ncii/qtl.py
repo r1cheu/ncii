@@ -1,4 +1,5 @@
 from collections.abc import Iterable, Iterator, Mapping
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -12,24 +13,32 @@ from ncii import genotype
 from ncii.prep import PrepOptions
 
 
+class MarkerMode(StrEnum):
+    QTL = "qtl"
+    GENOME = "genome"
+
+
 def extract(
     bfile: Path,
-    clump: Path,
+    markers: Path,
     output_prefix: Path,
     *,
     threads: int,
     sample: Path | None = None,
 ) -> dict[str, Any]:
-    """Keep joint clump leads for the entire prediction cohort."""
+    """Extract clump leads or LD-pruned markers for the prediction cohort."""
     snps = output_prefix.with_suffix(".snps")
-    file_dep = [*genotype.bfile_path(bfile), clump]
+    file_dep = [*genotype.bfile_path(bfile), markers]
     keep = []
     if sample is not None:
         file_dep.append(sample)
         keep = ["--keep", str(sample)]
 
     def _write_snps() -> None:
-        ids = pd.read_table(clump, usecols=["ID"], dtype=str)
+        if markers.suffix == ".bim":
+            ids = pd.read_table(markers, header=None, usecols=[1], dtype=str)
+        else:
+            ids = pd.read_table(markers, usecols=["ID"], dtype=str)
         ids.to_csv(snps, index=False, header=False)
 
     return {
@@ -56,82 +65,135 @@ def extract(
     }
 
 
-def train(
+def tasks(
     traits: Iterable[str],
     out_dir: Path,
     bfile: Path,
     options: PrepOptions,
     *,
+    clump: Path | None,
     mcmc: Mapping[str, int],
     threads: int,
+    sample: Path | None = None,
     ridge: tuple[Path, float] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Fit BayesC on the filtered lead markers for each trait."""
-    for trait in traits:
-        d = out_dir / trait
-        train_bfile = d / "qtl"
+    """Fit and score BayesC using shared QTLs or each trait's pruned markers."""
+    qtl_bfile = out_dir / "clump" / "qtl"
+    if clump is not None:
         yield {
-            "basename": "filter_qtl",
-            "name": trait,
-            **genotype.filter_geno_count(
-                bfile,
-                train_bfile,
-                sample=d / "sample.tsv",
-                min_count=options.min_geno_count,
-                threads=threads,
-            ),
+            "basename": "extract_qtl",
+            **extract(bfile, clump, qtl_bfile, sample=sample, threads=threads),
         }
 
-        pheno = d / "pheno.tsv"
-        fixed = options.covariates(d)
-        prefix = d / "mcmc"
-        effect = prefix.with_suffix(".effect")
-        lut = prefix.with_suffix(".lut")
-        file_dep = [*genotype.bfile_path(train_bfile), pheno, *fixed]
-        cmd = [
-            "gelex",
-            "mcmc",
-            "-m",
-            "C",
-            "--gm",
-            "NC",
-            "--mode",
-            "AD",
-            "--bfile",
-            str(train_bfile),
-            "--pheno",
-            str(pheno),
-            "--out",
-            str(prefix),
-            "--iters",
-            str(mcmc["iters"]),
-            "--burn-in",
-            str(mcmc["burn_in"]),
-            "--thin",
-            str(mcmc["thin"]),
-            "--threads",
-            str(threads),
-        ]
-        for covariate in fixed:
-            cmd.extend(["--fixed", f"{covariate}:q"])
-        if ridge is not None:
-            path, pve = ridge
-            file_dep.append(path)
-            cmd.extend(["--random", f"{path}:d", "--random-pve", str(pve)])
+    for trait in traits:
+        d = out_dir / trait
+        if clump is None:
+            # The pruned BFILE already passed genotype filtering on training samples.
+            train_bfile = d / "pruned"
+            pred_bfile = d / "genome"
+            yield {
+                "basename": "extract_genome",
+                "name": trait,
+                **extract(
+                    bfile,
+                    train_bfile.with_suffix(".bim"),
+                    pred_bfile,
+                    sample=sample,
+                    threads=threads,
+                ),
+            }
+        else:
+            train_bfile = d / "qtl"
+            pred_bfile = qtl_bfile
+            yield {
+                "basename": "filter_qtl",
+                "name": trait,
+                **genotype.filter_geno_count(
+                    qtl_bfile,
+                    train_bfile,
+                    sample=d / "sample.tsv",
+                    min_count=options.min_geno_count,
+                    threads=threads,
+                ),
+            }
+
         yield {
+            "basename": "train",
             "name": trait,
-            "file_dep": file_dep,
-            "targets": [
-                effect,
-                lut,
-                prefix.with_suffix(".summary"),
-                prefix.with_suffix(".draws"),
-                prefix.with_suffix(".draws.csc"),
-                prefix.with_suffix(".id"),
-            ],
-            "actions": [cmd],
-            "clean": True,
+            **train(d, train_bfile, options, mcmc=mcmc, ridge=ridge),
         }
+        yield {"basename": "predict", "name": trait, **predict(d, pred_bfile)}
+
+
+def train(
+    d: Path,
+    train_bfile: Path,
+    options: PrepOptions,
+    *,
+    mcmc: Mapping[str, int],
+    ridge: tuple[Path, float] | None = None,
+) -> dict[str, Any]:
+    """Fit BayesC using the trait's training genotypes and covariates."""
+    pheno = d / "pheno.tsv"
+    fixed = options.covariates(d)
+    prefix = d / "mcmc"
+    file_dep = [*genotype.bfile_path(train_bfile), pheno, *fixed]
+    cmd = [
+        "gelex",
+        "mcmc",
+        "-m",
+        "C",
+        "--gm",
+        "NC",
+        "--mode",
+        "AD",
+        "--bfile",
+        str(train_bfile),
+        "--pheno",
+        str(pheno),
+        "--out",
+        str(prefix),
+        "--iters",
+        str(mcmc["iters"]),
+        "--burn-in",
+        str(mcmc["burn_in"]),
+        "--thin",
+        str(mcmc["thin"]),
+        "--threads",
+        "1",
+    ]
+    for covariate in fixed:
+        cmd.extend(["--fixed", f"{covariate}:q"])
+    if ridge is not None:
+        path, pve = ridge
+        file_dep.append(path)
+        cmd.extend(["--random", f"{path}:d", "--random-pve", str(pve)])
+    return {
+        "file_dep": file_dep,
+        "targets": [
+            prefix.with_suffix(".effect"),
+            prefix.with_suffix(".lut"),
+            prefix.with_suffix(".summary"),
+            prefix.with_suffix(".draws"),
+            prefix.with_suffix(".draws.csc"),
+            prefix.with_suffix(".id"),
+        ],
+        "actions": [cmd],
+        "clean": True,
+    }
+
+
+def predict(d: Path, bfile: Path) -> dict[str, Any]:
+    """Score the prediction cohort using the fitted marker effects and coding."""
+    effect = d / "mcmc.effect"
+    lut = d / "mcmc.lut"
+    output = d / "pred.tsv"
+    return {
+        "file_dep": [*genotype.bfile_path(bfile), effect, lut],
+        "targets": [output],
+        "actions": [(_predict, [bfile, effect, lut, output])],
+        "clean": True,
+    }
 
 
 def _predict(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
@@ -158,21 +220,3 @@ def _predict(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
                 "D": encoded[gelexy.GeneticMode.D] @ effects["BETA_D"].to_numpy(),
             }
         ).to_csv(output, sep="\t", index=False)
-
-
-def predict(
-    traits: Iterable[str], out_dir: Path, bfile: Path
-) -> Iterator[dict[str, Any]]:
-    """Score the prediction cohort using the fitted marker effects and coding."""
-    for trait in traits:
-        d = out_dir / trait
-        effect = d / "mcmc.effect"
-        lut = d / "mcmc.lut"
-        output = d / "pred.tsv"
-        yield {
-            "name": trait,
-            "file_dep": [*genotype.bfile_path(bfile), effect, lut],
-            "targets": [output],
-            "actions": [(_predict, [bfile, effect, lut, output])],
-            "clean": True,
-        }
