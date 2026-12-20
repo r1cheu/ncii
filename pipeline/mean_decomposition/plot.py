@@ -215,9 +215,8 @@ def _draw_distribution_panel(
             if max_density > 0.0:
                 density /= max_density
                 visible = np.flatnonzero(density >= 0.012)
-                if len(visible):
-                    x_grid = x_grid[visible[0] : visible[-1] + 1]
-                    density = density[visible[0] : visible[-1] + 1]
+                x_grid = x_grid[visible[0] : visible[-1] + 1]
+                density = density[visible[0] : visible[-1] + 1]
                 axis.fill_between(
                     x_grid,
                     y_base,
@@ -258,9 +257,7 @@ def _draw_distribution_panel(
         )
 
     axis.set_yticks(y_positions)
-    axis.set_yticklabels(
-        [TRAIT_SHORT_LABELS.get(trait, trait) for trait in traits], fontsize=9.2
-    )
+    axis.set_yticklabels([TRAIT_SHORT_LABELS[trait] for trait in traits], fontsize=9.2)
     axis.set_xlim(x_min, x_max)
     step = _nice_tick_step(x_max - x_min)
     first_tick = float(np.ceil(x_min / step) * step)
@@ -584,7 +581,7 @@ def heterosis_decomposition(
     summary_file = Path(summary_path)
     trait_files = {trait: Path(heterosis_paths[trait]) for trait in traits}
     out = Path(output_prefix)
-    group_title = GROUP_TITLES.get(group, group.title())
+    group_title = GROUP_TITLES[group]
     metric_label = METRIC_LABELS[metric]
 
     def _run() -> None:

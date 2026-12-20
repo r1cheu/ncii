@@ -1,11 +1,12 @@
 from pathlib import Path
 from typing import Literal
 
-import matplotlib.pyplot as plt
+import matplotlib as mpl
 import numpy as np
 import pandas as pd
+from matplotlib.backends.backend_agg import FigureCanvasAgg
+from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
-from scipy.stats import false_discovery_control
 
 GROUPS = {
     "yield": ("Yield-related traits", "#C95000", "o"),
@@ -24,6 +25,7 @@ FILLS: dict[tuple[bool, bool], tuple[Fill, str]] = {
 
 # Label offsets in points from each estimate, maternal then paternal.
 LABELS = {
+    "KiloGrainWeight": ("KGW", (12, 12), (12, 12)),
     "YieldPerPlant": ("YD", (-8, -30), (20, -13)),
     "FullGrainNumber": ("FGN", (24, -12), (19, -5)),
     "FullGrainNumberPerPanicle": ("FGNP", (-31, 9), (23, 6)),
@@ -45,14 +47,8 @@ LABELS = {
 
 def plot_scatter(summary: Path, targets: list[Path]) -> None:
     data = pd.read_table(summary)
-    if not (np.isfinite(data.pheno_sd) & (data.pheno_sd > 0)).all():
-        raise ValueError("Expected a positive, finite phenotype SD for every trait")
     # Express both slopes and their standard errors in % phenotype SD per year.
     data[["beta", "se"]] = data[["beta", "se"]].div(data.pheno_sd, axis=0) * 100
-    # As in variance decomposition, adjust each coefficient across all traits.
-    data["p_adj"] = data.groupby(["term", "effect"])["pvalue"].transform(
-        lambda p: false_discovery_control(p.to_numpy(dtype=float), method="bh")
-    )
     points = data.pivot(
         index=["term", "trait", "group"],
         columns="effect",
@@ -61,7 +57,7 @@ def plot_scatter(summary: Path, targets: list[Path]) -> None:
     if not np.isfinite(points.to_numpy()).all():
         raise ValueError("Each trait needs finite A and D estimates, SEs and P values")
 
-    with plt.rc_context(
+    with mpl.rc_context(
         {
             "font.sans-serif": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
             "font.family": "sans-serif",
@@ -71,25 +67,39 @@ def plot_scatter(summary: Path, targets: list[Path]) -> None:
             "svg.fonttype": "none",
         }
     ):
-        fig, axes = plt.subplots(
-            1, 2, figsize=(183 / 25.4, 96 / 25.4), sharex=True, sharey=True
+        # doit runs this task in a worker thread. Keep it independent of GUI backends.
+        f1 = set(data["term"]) == {"f1"}
+        panels = (
+            [("f1", "F1 breeding year")]
+            if f1
+            else [
+                ("maternal", "Maternal breeding year"),
+                ("paternal", "Paternal breeding year"),
+            ]
         )
-        fig.subplots_adjust(left=0.078, right=0.99, bottom=0.18, top=0.925, wspace=0.1)
-        panels = [
-            ("maternal", "Maternal breeding year"),
-            ("paternal", "Paternal breeding year"),
-        ]
+        width = 112 if f1 else 183
+        fig = Figure(figsize=(width / 25.4, 96 / 25.4))
+        FigureCanvasAgg(fig)
+        axes = fig.subplots(1, len(panels), sharex=True, sharey=True, squeeze=False)[0]
+        fig.subplots_adjust(
+            left=0.13 if f1 else 0.078,
+            right=0.98 if f1 else 0.99,
+            bottom=0.22 if f1 else 0.18,
+            top=0.925,
+            wspace=0.1,
+        )
         for i, (term, title) in enumerate(panels):
             ax = axes[i]
-            ax.text(
-                -0.09,
-                1.04,
-                "ab"[i],
-                transform=ax.transAxes,
-                fontsize=8,
-                weight="bold",
-                va="baseline",
-            )
+            if not f1:
+                ax.text(
+                    -0.09,
+                    1.04,
+                    "ab"[i],
+                    transform=ax.transAxes,
+                    fontsize=8,
+                    weight="bold",
+                    va="baseline",
+                )
             ax.set_title(title, fontsize=7, pad=8)
             ax.spines[["right", "top"]].set_visible(False)
             ax.tick_params(length=2.5, width=0.6, pad=2.5, labelleft=True)
@@ -129,7 +139,7 @@ def plot_scatter(summary: Path, targets: list[Path]) -> None:
                     fillstyle="full" if fill == "none" else fill,
                     zorder=4,
                 )
-                label, *offsets = LABELS.get(trait, (trait, (0, 15), (0, 15)))
+                label, *offsets = LABELS[trait]
                 ax.annotate(
                     label,
                     (x, y),
@@ -168,7 +178,7 @@ def plot_scatter(summary: Path, targets: list[Path]) -> None:
             handles=handles,
             loc="lower center",
             bbox_to_anchor=(0.53, 0.005),
-            ncols=7,
+            ncols=4 if f1 else 7,
             columnspacing=1.4,
             frameon=False,
             fontsize=6.5,
@@ -176,4 +186,3 @@ def plot_scatter(summary: Path, targets: list[Path]) -> None:
         )
         for path in targets:
             fig.savefig(path, dpi=600)
-        plt.close(fig)

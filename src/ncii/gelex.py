@@ -61,7 +61,7 @@ class RemlFit:
     phenotype: Path
     prefix: Path
     _: KW_ONLY
-    grm: tuple[Path, Model] | None = None
+    grm: tuple[Path, Model]
     fixed: tuple[Path, ...] = ()
     random_discrete: tuple[Path, ...] = ()
     transform: str | None = "iint"
@@ -73,24 +73,23 @@ class RemlFit:
         return Path(f"{self.prefix}.summary")
 
     def _dependencies(self) -> list[Path]:
-        grms = grm_path(self.grm[0]) if self.grm else []
+        grms = grm_path(self.grm[0])
         return [self.phenotype, *grms, *self.fixed, *self.random_discrete]
 
     def _command(
         self, prefix: Path, *, fix_varcmp: tuple[str, float] | None = None
     ) -> list[str]:
         cmd = ["gelex", "reml", "--pheno", str(self.phenotype), "--out", str(prefix)]
-        if self.grm is not None:
-            grm_prefix, model = self.grm
-            a = f"{grm_prefix}.A:g"
-            d = f"{grm_prefix}.D:g"
-            cmd.extend(["--random", a, "--random", d])
-            if model not in ("A+D", "AA", "Full"):
-                raise ValueError(f"Unknown model: {model!r}")
-            if model in ("AA", "Full"):
-                cmd.extend(["--interaction", "AA", a, a])
-            if model == "Full":
-                cmd.extend(["--interaction", "AD", a, d, "--interaction", "DD", d, d])
+        grm_prefix, model = self.grm
+        a = f"{grm_prefix}.A:g"
+        d = f"{grm_prefix}.D:g"
+        cmd.extend(["--random", a, "--random", d])
+        if model not in ("A+D", "AA", "Full"):
+            raise ValueError(f"Unknown model: {model!r}")
+        if model in ("AA", "Full"):
+            cmd.extend(["--interaction", "AA", a, a])
+        if model == "Full":
+            cmd.extend(["--interaction", "AD", a, d, "--interaction", "DD", d, d])
         for covar in self.fixed:
             cmd.extend(["--fixed", f"{covar}:q"])
         for effect in self.random_discrete:
@@ -128,8 +127,6 @@ class RemlFit:
 
     def profile_task(self, trait: str, output_prefix: Path) -> dict[str, Any]:
         """Compute 95% profile-likelihood intervals for non-residual components."""
-        if self.grm is None:
-            raise ValueError("Profile CI requires a GRM")
         ci_path = Path(f"{output_prefix}.ci.tsv")
         points_path = Path(f"{output_prefix}.points.tsv")
 

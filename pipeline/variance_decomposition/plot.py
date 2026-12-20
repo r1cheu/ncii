@@ -192,7 +192,7 @@ def _load_variance_table(
 
         row: dict[str, float | str] = {
             "trait": trait,
-            "label": TRAIT_LABELS.get(trait, trait),
+            "label": TRAIT_LABELS[trait],
             "ridge": ridge_est.ratio * 100.0 if ridge_est is not None else 0.0,
         }
         h2 = 0.0
@@ -201,8 +201,8 @@ def _load_variance_table(
             ci_lo = float(trait_ci.loc[comp.term, "ci_low"]) / total_var * 100.0
             ci_hi = float(trait_ci.loc[comp.term, "ci_high"]) / total_var * 100.0
             row[comp.key] = pct
-            row[f"{comp.key}_lo"] = max(0.0, min(pct, ci_lo))
-            row[f"{comp.key}_hi"] = max(pct, ci_hi)
+            row[f"{comp.key}_lo"] = ci_lo
+            row[f"{comp.key}_hi"] = ci_hi
             row[f"{comp.key}_p"] = float(trait_ci.loc[comp.term, "pval"])
             h2 += pct
         row["H2"] = h2
@@ -328,10 +328,8 @@ def _draw_component_panels(
 ) -> None:
     n = len(table)
     non_add = [c.key for c in spec.components if c.key != "A"]
-    non_add_xmax = 25.0
-    if non_add:
-        max_hi = max(float(table[f"{k}_hi"].max()) for k in non_add)
-        non_add_xmax = max(25.0, float(np.ceil((max_hi + 5.0) / 5.0) * 5.0))
+    max_hi = max(float(table[f"{k}_hi"].max()) for k in non_add)
+    non_add_xmax = max(25.0, float(np.ceil((max_hi + 5.0) / 5.0) * 5.0))
     step = 5 if non_add_xmax <= 30.0 else 10
     non_add_ticks = list(range(0, int(non_add_xmax) + 1, step))
 
@@ -398,7 +396,7 @@ def variance_bar(
     reml_map = {trait: Path(path) for trait, path in reml_summaries.items()}
     out = Path(output_prefix)
     spec = MODEL_SPECS[model]
-    group_title = GROUP_TITLES.get(group, group.title())
+    group_title = GROUP_TITLES[group]
 
     def _run() -> None:
         table, n_tested, has_ridge = _load_variance_table(
@@ -482,20 +480,19 @@ def variance_bar(
                 color="#333333",
             )
 
-            if len(axes) >= 3:
-                pos_a = axes[1].get_position()
-                pos_d = axes[2].get_position()
-                div_x = (pos_a.x1 + pos_d.x0) / 2.0
-                fig.lines.append(
-                    Line2D(
-                        [div_x, div_x],
-                        [pos_a.y0, pos_a.y1 + 0.22 / fig_h],
-                        transform=fig.transFigure,
-                        color="#D0D5DD",
-                        linestyle="--",
-                        linewidth=0.7,
-                    )
+            pos_a = axes[1].get_position()
+            pos_d = axes[2].get_position()
+            div_x = (pos_a.x1 + pos_d.x0) / 2.0
+            fig.lines.append(
+                Line2D(
+                    [div_x, div_x],
+                    [pos_a.y0, pos_a.y1 + 0.22 / fig_h],
+                    transform=fig.transFigure,
+                    color="#D0D5DD",
+                    linestyle="--",
+                    linewidth=0.7,
                 )
+            )
 
             _save_figure(fig, out)
 

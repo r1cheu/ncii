@@ -15,9 +15,8 @@ def _read_trait(phenotype: Path, col: int) -> pd.DataFrame:
         usecols=[0, 1, col + 2],
         dtype={0: str, 1: str},
     )
-    trait_col = str(df.columns[2])
-    df.columns = ["FID", "IID", trait_col]
-    df[trait_col] = pd.to_numeric(df[trait_col], errors="coerce")
+    trait_col = df.columns[2]
+    df[trait_col] = pd.to_numeric(df[trait_col])
     return df.dropna()
 
 
@@ -43,10 +42,12 @@ def intersect_sample(
             usecols=[0, 1],
             names=ids,
             dtype=str,
-        ).drop_duplicates()
+        )
         sample_list = read_samples(sample_path)
-        observed = _read_trait(pheno_path, col)[ids].drop_duplicates()
-        common = fam.merge(sample_list, on=ids).merge(observed, on=ids)
+        observed = _read_trait(pheno_path, col)[ids]
+        common = fam.merge(sample_list, on=ids, validate="one_to_one").merge(
+            observed, on=ids, validate="one_to_one"
+        )
         common.to_csv(out, sep="\t", index=False)
 
     return {
@@ -64,49 +65,29 @@ def remove_outlier(
     path: Path | str,
     col: int,
     output: Path | str,
-    sample: Path | str | None = None,
-    sample_output: Path | str | None = None,
+    sample: Path | str,
+    sample_output: Path | str,
 ) -> dict[str, Any]:
     """Build a doit task dict removing phenotype outliers (median +/- 4 MAD)."""
     pheno_path = Path(path)
     out = Path(output)
-    file_dep = [pheno_path]
-    targets = [out]
-    sample_path: Path | None = None
-    if sample is not None:
-        sample_path = Path(sample)
-        file_dep.append(sample_path)
-    sample_out: Path | None = None
-    if sample_output is not None:
-        sample_out = Path(sample_output)
-        if sample_path is not None and sample_path.resolve() == sample_out.resolve():
-            raise ValueError("sample_output must differ from sample")
-        targets.append(sample_out)
+    sample_path = Path(sample)
+    sample_out = Path(sample_output)
 
     def _run() -> None:
-        df = _read_trait(pheno_path, col)
-        if sample_path is not None:
-            df = df.merge(read_samples(sample_path), on=["FID", "IID"])
-        if not df.empty:
-            values = df.iloc[:, 2]
-            med = float(values.median())
-            mad = float(median_abs_deviation(values, scale="normal"))
-            if mad > 0:
-                df = df[values.between(med - 4 * mad, med + 4 * mad)]
+        ids = ["FID", "IID"]
+        df = _read_trait(pheno_path, col).merge(read_samples(sample_path), on=ids)
+        values = df.iloc[:, 2]
+        med = values.median()
+        mad = median_abs_deviation(values, scale="normal")
+        if mad > 0:
+            df = df[values.between(med - 4 * mad, med + 4 * mad)]
         df.to_csv(out, sep="\t", index=False)
-        if sample_out is not None:
-            df[["FID", "IID"]].drop_duplicates().to_csv(
-                sample_out, sep="\t", index=False
-            )
-
-    actions: list[Any] = [(create_folder, [out.parent])]
-    if sample_out is not None and sample_out.parent != out.parent:
-        actions.append((create_folder, [sample_out.parent]))
-    actions.append(_run)
+        df[ids].to_csv(sample_out, sep="\t", index=False)
 
     return {
-        "file_dep": file_dep,
-        "targets": targets,
-        "actions": actions,
+        "file_dep": [pheno_path, sample_path],
+        "targets": [out, sample_out],
+        "actions": [(create_folder, [out.parent]), _run],
         "clean": True,
     }

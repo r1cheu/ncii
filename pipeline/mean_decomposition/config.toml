@@ -6,18 +6,18 @@ threads = 6
 [input]
 phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
 bfile = "data/pseudo_1127"
-gwas_dir = "data/pseudo_WA"
-train_list = "data/wa_train_GSID.list"
-test_list = "data/wa_test_GSID.list"
+gwas_dir = "data/v8223_pseudo_indica_train_tl"
+train_list = "data/tl_train_GSID.list"
+test_list = "data/tl_test_GSID.list"
 ridge = "data/songjiang2025_ridge_GSID.tsv"
 
 [params]
-random_pve = 0.1  # Prior variance fraction for ridge when enabled.
+random_pve = 0.1       # Prior variance fraction for ridge when enabled.
 min_geno_count = 10
 clump_p1 = 1e-05
 clump_p2 = 0.0001
 het = false
-pca = 5  # Set to 0 to disable PCA.
+pca = 5                # Set to 0 to disable PCA.
 low_better_traits = []
 
 [mcmc]

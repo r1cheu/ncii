@@ -243,6 +243,7 @@ def clump(
     output_prefix: Path | str,
     threads: int = 12,
     *,
+    sample: Path | None = None,
     clump_p1: float = 1e-5,
     clump_p2: float = 1e-4,
 ) -> dict[str, Any]:
@@ -254,6 +255,7 @@ def clump(
         "plink2",
         "--bfile",
         str(bfile),
+        *(["--keep", str(sample)] if sample is not None else []),
         "--clump",
         ",".join(str(a) for a in assoc_paths),
         "--clump-p-field",
@@ -272,7 +274,7 @@ def clump(
         str(out),
     ]
     return {
-        "file_dep": [*bfile_path(bfile), *assoc_paths],
+        "file_dep": [*bfile_path(bfile), *assoc_paths, *([sample] if sample else [])],
         "uptodate": [config_changed({"clump_p1": clump_p1, "clump_p2": clump_p2})],
         "targets": [out_file],
         "actions": [

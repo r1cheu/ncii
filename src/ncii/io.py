@@ -20,10 +20,7 @@ class RemlSummary:
 
 
 def read_samples(path: Path | str) -> pd.DataFrame:
-    """Read a headered sample table into deduplicated (FID, IID) string columns."""
-    df = pd.read_table(path, usecols=[0, 1], header=0, dtype=str)
-    df.columns = ["FID", "IID"]
-    return df.dropna().drop_duplicates(subset=["FID", "IID"])
+    return pd.read_table(path, usecols=["FID", "IID"], dtype=str)
 
 
 def read_reml_summary(path: Path | str) -> RemlSummary:

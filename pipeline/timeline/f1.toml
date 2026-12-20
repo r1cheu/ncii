@@ -1,0 +1,58 @@
+# sample_list is a tab-separated file with FID and IID column headers.
+[resources]
+total_cores = 24
+threads = 6
+
+[input]
+phenotype = "data/f1_2839_final.tsv"
+bfile = "data/v2839_WA_TL_indica"
+gwas_dir = "data/v2839_indica_WA_TL"
+sample_list = "data/v2839_TL_indica.list"
+
+[params]
+year_mode = "f1"
+min_geno_count = 10
+clump_p1 = 1e-05
+clump_p2 = 0.0001
+het = false
+pca = 5
+
+[mcmc]
+iters = 50000
+burn_in = 10000
+thin = 10
+
+# Zero-based after IID. EmptyGrainNumber has no corresponding GWAS.
+[traits]
+HeadingDate = 0
+PanicleLength = 1
+KiloGrainWeight = 2
+YieldPerPlant = 3
+FlagLeafLength = 4
+FlagLeafWidth = 5
+PanicleNumber = 6
+PlantHeight = 7
+FullGrainNumber = 8
+TotalGrainNumber = 9
+FullGrainNumberPerPanicle = 10
+TotalGrainNumberPerPanicle = 11
+SeedSettingRate = 13
+
+[trait_groups]
+yield = [
+    "YieldPerPlant",
+    "KiloGrainWeight",
+    "FullGrainNumber",
+    "FullGrainNumberPerPanicle",
+    "TotalGrainNumber",
+    "TotalGrainNumberPerPanicle",
+    "SeedSettingRate",
+    "PanicleNumber",
+]
+morph = [
+    "PlantHeight",
+    "PanicleLength",
+    "FlagLeafLength",
+    "FlagLeafWidth",
+    "HeadingDate",
+]

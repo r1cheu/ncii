@@ -4,9 +4,14 @@ from typing import Any
 
 import pandas as pd
 import statsmodels.formula.api as smf
+from doit import get_var
+from scipy.stats import false_discovery_control
 
 from ncii import genotype, prep, qtl
 from ncii.workflow import start_run
+
+if get_var("config") is not None or get_var("sample_list") is not None:
+    raise ValueError("Edit pipeline/timeline/config.toml directly before running")
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
 ROOT_DIR = Path(__file__).resolve().parents[2]
@@ -19,6 +24,10 @@ GWAS_DIR = ROOT_DIR / INPUT["gwas_dir"]
 SAMPLE_LIST = ROOT_DIR / INPUT["sample_list"]
 
 PARAMS = CONFIG["params"]
+YEAR_MODE = PARAMS["year_mode"]
+if YEAR_MODE not in {"parent", "f1"}:
+    raise ValueError("year_mode must be 'parent' or 'f1'")
+F1 = YEAR_MODE == "f1"
 PREP_OPTIONS = prep.PrepOptions(
     min_geno_count=PARAMS["min_geno_count"],
     num_pc=PARAMS["pca"],
@@ -28,19 +37,35 @@ CLUMP_PREFIX = OUT_DIR / "clump" / "all"
 QTL_BFILE = OUT_DIR / "clump" / "qtl"
 CLUMP_P1 = PARAMS["clump_p1"]
 CLUMP_P2 = PARAMS["clump_p2"]
-LOW_BETTER_TRAITS = set(PARAMS["low_better_traits"])
 
 TRAITS: dict[str, int] = CONFIG["traits"]
 TRAIT_GROUPS = {
     group: tuple(traits) for group, traits in CONFIG["trait_groups"].items()
 }
 
-MODELS = {
-    "maternal": "center(maternal_breeding_year)",
-    "paternal": "center(paternal_breeding_year)",
-    "joint": "center(maternal_breeding_year) + center(paternal_breeding_year)",
-    "interaction": "center(maternal_breeding_year) * center(paternal_breeding_year)",
-}
+IDS = ["FID", "IID"]
+if F1:
+    TERMS = {"center(breeding_year)": "f1"}
+    SUMMARY_RHS = "center(breeding_year)"
+    MODELS = {SUMMARY_RHS: ["breeding_year"]}
+else:
+    maternal = "maternal_breeding_year"
+    paternal = "paternal_breeding_year"
+    TERMS = {f"center({maternal})": "maternal", f"center({paternal})": "paternal"}
+    SUMMARY_RHS = " + ".join(TERMS)
+    MODELS = {
+        f"center({maternal})": [maternal],
+        f"center({paternal})": [paternal],
+        SUMMARY_RHS: [maternal, paternal],
+        " * ".join(TERMS): [maternal, paternal],
+    }
+
+
+def _read_hybrids(columns: list[str]) -> pd.DataFrame:
+    if F1:
+        return pd.read_table(PHENOTYPE, usecols=[*IDS, *columns])
+    data = pd.read_table(PHENOTYPE, usecols=[*IDS, "Type", *columns])
+    return data.query("Type == 'Hybrid'")
 
 
 def _trait_dir(trait: str) -> Path:
@@ -57,6 +82,7 @@ def task_clump() -> dict[str, Any]:
         bfile=BFILE,
         assocs=[GWAS_DIR / trait / "assoc.gwas.tsv" for trait in TRAITS],
         output_prefix=CLUMP_PREFIX,
+        sample=SAMPLE_LIST if F1 else None,
         clump_p1=CLUMP_P1,
         clump_p2=CLUMP_P2,
         threads=THREADS,
@@ -89,34 +115,16 @@ def task_predict() -> Iterator[dict[str, Any]]:
 
 
 def task_regression() -> Iterator[dict[str, Any]]:
-    maternal = "maternal_breeding_year"
-    paternal = "paternal_breeding_year"
-    predictors = {
-        "maternal": [maternal],
-        "paternal": [paternal],
-        "joint": [maternal, paternal],
-        "interaction": [maternal, paternal],
-    }
     required_columns = {
-        f"{effect} ~ {rhs}": [effect, *predictors[name]]
+        f"{effect} ~ {rhs}": [effect, *predictors]
         for effect in ("A", "D")
-        for name, rhs in MODELS.items()
+        for rhs, predictors in MODELS.items()
     }
-
-    breeding_time = pd.read_table(
-        PHENOTYPE,
-        usecols=[
-            "FID",
-            "IID",
-            "Type",
-            maternal,
-            paternal,
-        ],
-    ).query("Type == 'Hybrid'")
+    breeding_time = _read_hybrids(MODELS[SUMMARY_RHS])
 
     def _run(trait_dir: Path, targets: dict[str, Path]) -> None:
         pred = pd.read_table(trait_dir / "pred.tsv")
-        dataset = pd.merge(pred, breeding_time, on=["FID", "IID"])
+        dataset = pred.merge(breeding_time, on=IDS, validate="one_to_one")
 
         for formula, target in targets.items():
             data = dataset.dropna(subset=required_columns[formula])
@@ -144,26 +152,18 @@ def task_regression() -> Iterator[dict[str, Any]]:
 
 
 def task_summary() -> dict[str, Any]:
-    rhs = MODELS["joint"]
-    terms = {
-        "center(maternal_breeding_year)": "maternal",
-        "center(paternal_breeding_year)": "paternal",
-    }
     tables = {
-        (trait, effect): _trait_dir(trait) / f"{effect} ~ {rhs}.tsv"
+        (trait, effect): _trait_dir(trait) / f"{effect} ~ {SUMMARY_RHS}.tsv"
         for trait in TRAITS
         for effect in ("A", "D")
     }
     target = OUT_DIR / "summary.tsv"
 
     def _run() -> None:
-        ids = ["FID", "IID"]
-        samples = pd.read_table(SAMPLE_LIST, usecols=ids)
-        phenotypes = pd.read_table(PHENOTYPE, usecols=[*ids, "Type", *TRAITS])
-        # Keep target hybrids even when their parents' breeding years are unknown.
-        hybrids = phenotypes.query("Type == 'Hybrid'").merge(
-            samples, on=ids, validate="one_to_one"
-        )
+        samples = pd.read_table(SAMPLE_LIST, usecols=IDS)
+        phenotypes = _read_hybrids(list(TRAITS))
+        # Scale against all target hybrids, even those without breeding years.
+        hybrids = phenotypes.merge(samples, on=IDS, validate="one_to_one")
         pheno_sd = hybrids[list(TRAITS)].std()
         groups = {
             trait: group for group, traits in TRAIT_GROUPS.items() for trait in traits
@@ -171,21 +171,25 @@ def task_summary() -> dict[str, Any]:
         rows = []
         for (trait, effect), path in tables.items():
             coefficients = pd.read_table(path, index_col="term")
-            for term, parent in terms.items():
+            for term, label in TERMS.items():
                 row = coefficients.loc[term]
                 rows.append(
                     {
                         "trait": trait,
                         "group": groups[trait],
                         "effect": effect,
-                        "term": parent,
+                        "term": label,
                         "beta": row["Coef."],
                         "se": row["Std.Err."],
                         "pvalue": row["P>|t|"],
                         "pheno_sd": pheno_sd[trait],
                     }
                 )
-        pd.DataFrame(rows).to_csv(target, sep="\t", index=False)
+        summary = pd.DataFrame(rows)
+        summary["p_adj"] = summary.groupby(["term", "effect"])["pvalue"].transform(
+            lambda p: false_discovery_control(p.to_numpy(dtype=float), method="bh")
+        )
+        summary.to_csv(target, sep="\t", index=False)
 
     return {
         "file_dep": [PHENOTYPE, SAMPLE_LIST, *tables.values()],

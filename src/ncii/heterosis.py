@@ -38,27 +38,6 @@ class GeneticComponent(StrEnum):
                 return "pred_AD"
 
 
-_HETEROSIS_COLUMNS: tuple[str, ...] = (
-    "FID",
-    "IID",
-    "metric",
-    "obs",
-    "obs_ref",
-    *(component.pred_column for component in GeneticComponent),
-)
-
-_SUMMARY_COLUMNS: tuple[str, ...] = (
-    "trait",
-    "metric",
-    "component",
-    "n",
-    "obs_mean",
-    "pred_mean",
-    "mean_ratio",
-    "corr",
-)
-
-
 @dataclass(frozen=True, slots=True)
 class _Triplet:
     f1: np.ndarray
@@ -160,30 +139,19 @@ def evaluate(
         sep = "~"
         sample_df = read_samples(sample_path)
         hybrids = sample_df.loc[sample_df["IID"].str.contains(sep, regex=False)].copy()
-        if hybrids.empty:
-            pd.DataFrame(columns=list(_HETEROSIS_COLUMNS)).to_csv(
-                out, sep="\t", index=False
-            )
-            return
-
         parents = hybrids["IID"].str.split(sep, n=1, expand=True)
         hybrids["Mother"] = parents[0]
         hybrids["Father"] = parents[1]
 
-        pred_df = pd.read_table(pred_path, dtype={"FID": str, "IID": str})
-        pred_df["A"] = pd.to_numeric(pred_df["A"], errors="coerce")
-        pred_df["D"] = pd.to_numeric(pred_df["D"], errors="coerce")
-        pred_by_id = pred_df.drop_duplicates(subset=["IID"]).set_index("IID")[
-            ["A", "D"]
-        ]
-
-        pheno_df = pd.read_table(
+        pred_by_id = pd.read_table(
+            pred_path, index_col="IID", dtype={"IID": str, "A": float, "D": float}
+        )
+        obs_by_id = pd.read_table(
             pheno_path,
             usecols=["IID", trait],
-            dtype={"IID": str},
-        )
-        pheno_df[trait] = pd.to_numeric(pheno_df[trait], errors="coerce")
-        obs_by_id = pheno_df.groupby("IID")[trait].mean()
+            index_col="IID",
+            dtype={"IID": str, trait: float},
+        )[trait]
 
         obs = _Triplet.from_mapping(hybrids, obs_by_id)
         additive = _Triplet.from_mapping(hybrids, pred_by_id["A"])
@@ -206,32 +174,21 @@ def evaluate(
 def _summary_rows(trait: str, data: pd.DataFrame) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
     for metric, group in data.groupby("metric", sort=False):
+        obs = group["obs"]
+        obs_mean = obs.mean()
         for component in GeneticComponent:
-            pred_col = component.pred_column
-            sub = group[["obs", pred_col]].dropna()
-            count = len(sub)
-            if count == 0:
-                obs_mean = pred_mean = mean_ratio = corr = np.nan
-            else:
-                obs_arr = sub["obs"].to_numpy(dtype=np.float64)
-                pred_arr = sub[pred_col].to_numpy(dtype=np.float64)
-                obs_mean = float(obs_arr.mean())
-                pred_mean = float(pred_arr.mean())
-                mean_ratio = pred_mean / obs_mean if obs_mean != 0.0 else np.nan
-                if count >= 2 and obs_arr.std() > 0.0 and pred_arr.std() > 0.0:
-                    corr = float(np.corrcoef(obs_arr, pred_arr)[0, 1])
-                else:
-                    corr = np.nan
+            pred = group[component.pred_column]
+            pred_mean = pred.mean()
             rows.append(
                 {
                     "trait": trait,
                     "metric": str(metric),
                     "component": component,
-                    "n": count,
+                    "n": len(group),
                     "obs_mean": obs_mean,
                     "pred_mean": pred_mean,
-                    "mean_ratio": mean_ratio,
-                    "corr": corr,
+                    "mean_ratio": pred_mean / obs_mean if obs_mean != 0 else np.nan,
+                    "corr": obs.corr(pred),
                 }
             )
     return rows
@@ -250,8 +207,7 @@ def summarize(
         for trait, path in paths.items():
             data = pd.read_table(path, dtype={"FID": str, "IID": str, "metric": str})
             rows.extend(_summary_rows(trait, data))
-        df = pd.DataFrame(rows, columns=list(_SUMMARY_COLUMNS))
-        df.to_csv(out, sep="\t", index=False)
+        pd.DataFrame(rows).to_csv(out, sep="\t", index=False)
 
     return {
         "file_dep": list(paths.values()),
