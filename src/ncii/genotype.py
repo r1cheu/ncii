@@ -199,10 +199,19 @@ def pca(
     }
 
 
-def het(bfile: Path | str, output_prefix: Path | str) -> dict[str, Any]:
-    """Build a doit task dict computing per-sample observed heterozygosity."""
+def het(
+    bfile: Path | str, output_prefix: Path | str, *, training_mean: Path | None = None
+) -> dict[str, Any]:
+    """Center observed heterozygosity on the training mean, fitting it if omitted."""
     bed_path = Path(f"{bfile}.bed")
     out_file = Path(f"{output_prefix}.het")
+    mean_file = Path(f"{output_prefix}.mean")
+    file_dep = bfile_path(bfile)
+    targets = [out_file]
+    if training_mean is None:
+        targets.append(mean_file)
+    else:
+        file_dep.append(training_mean)
 
     def _run() -> None:
         chunk_size = 10_000
@@ -222,13 +231,18 @@ def het(bfile: Path | str, output_prefix: Path | str) -> dict[str, Any]:
                 out=np.full(n_samples, np.nan, dtype=np.float64),
                 where=obs_count > 0,
             )
-            het_rate -= het_rate.mean()
+            if training_mean is None:
+                het_mean = het_rate.mean()
+                mean_file.write_text(f"{het_mean}\n")
+            else:
+                het_mean = float(training_mean.read_text())
+            het_rate -= het_mean
             df = pd.DataFrame({"FID": bed.fid, "IID": bed.iid, "het": het_rate})
         df.to_csv(out_file, sep="\t", index=False)
 
     return {
-        "file_dep": bfile_path(bfile),
-        "targets": [out_file],
+        "file_dep": file_dep,
+        "targets": targets,
         "actions": [
             (create_folder, [out_file.parent]),
             _run,

@@ -26,8 +26,7 @@ def extract(
     threads: int,
     sample: Path | None = None,
 ) -> dict[str, Any]:
-    """Extract clump leads or LD-pruned markers for the prediction cohort."""
-    snps = output_prefix.with_suffix(".snps")
+    """Extract markers for training or prediction, reusing an existing SNP list."""
     file_dep = [*genotype.bfile_path(bfile), markers]
     keep = []
     if sample is not None:
@@ -41,12 +40,19 @@ def extract(
             ids = pd.read_table(markers, usecols=["ID"], dtype=str)
         ids.to_csv(snps, index=False, header=False)
 
+    snps = markers
+    targets = genotype.bfile_path(output_prefix)
+    setup: list[Any] = [(create_folder, [output_prefix.parent])]
+    if markers.suffix != ".snps":
+        snps = output_prefix.with_suffix(".snps")
+        targets.append(snps)
+        setup.append(_write_snps)
+
     return {
         "file_dep": file_dep,
-        "targets": [snps, *genotype.bfile_path(output_prefix)],
+        "targets": targets,
         "actions": [
-            (create_folder, [output_prefix.parent]),
-            _write_snps,
+            *setup,
             [
                 "plink2",
                 "--bfile",
@@ -87,32 +93,39 @@ def tasks(
 
     for trait in traits:
         d = out_dir / trait
-        if clump is None:
-            # The pruned BFILE already passed genotype filtering on training samples.
-            train_bfile = d / "pruned"
-            pred_bfile = d / "genome"
+        # Het uses the training set's pruned markers even for a QTL model.
+        if clump is None or options.include_het:
             yield {
                 "basename": "extract_genome",
                 "name": trait,
                 **extract(
                     bfile,
-                    train_bfile.with_suffix(".bim"),
-                    pred_bfile,
+                    d / "pruned.bim",
+                    d / "genome",
                     sample=sample,
                     threads=threads,
                 ),
             }
+        if options.include_het:
+            yield {
+                "basename": "predict_het",
+                "name": trait,
+                **genotype.het(d / "genome", d / "pred", training_mean=d / "het.mean"),
+            }
+
+        if clump is None:
+            train_bfile = d / "pruned"
+            pred_bfile = d / "genome"
         else:
             train_bfile = d / "qtl"
             pred_bfile = qtl_bfile
             yield {
                 "basename": "filter_qtl",
                 "name": trait,
-                **genotype.filter_geno_count(
-                    qtl_bfile,
+                **extract(
+                    d / "filtered",
+                    qtl_bfile.with_suffix(".snps"),
                     train_bfile,
-                    sample=d / "sample.tsv",
-                    min_count=options.min_geno_count,
                     threads=threads,
                 ),
             }
@@ -122,7 +135,11 @@ def tasks(
             "name": trait,
             **train(d, train_bfile, options, mcmc=mcmc, ridge=ridge),
         }
-        yield {"basename": "predict", "name": trait, **predict(d, pred_bfile)}
+        yield {
+            "basename": "predict",
+            "name": trait,
+            **predict(d, pred_bfile, options),
+        }
 
 
 def train(
@@ -183,20 +200,33 @@ def train(
     }
 
 
-def predict(d: Path, bfile: Path) -> dict[str, Any]:
+def predict(d: Path, bfile: Path, options: PrepOptions) -> dict[str, Any]:
     """Score the prediction cohort using the fitted marker effects and coding."""
     effect = d / "mcmc.effect"
     lut = d / "mcmc.lut"
     output = d / "pred.tsv"
+    file_dep = [*genotype.bfile_path(bfile), effect, lut]
+    if options.include_het:
+        file_dep.extend([d / "mcmc.summary", d / "pred.het"])
     return {
-        "file_dep": [*genotype.bfile_path(bfile), effect, lut],
+        "file_dep": file_dep,
         "targets": [output],
-        "actions": [(_predict, [bfile, effect, lut, output])],
+        "actions": [(_predict, [bfile, effect, lut, output, options])],
         "clean": True,
     }
 
 
-def _predict(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
+def _het_contribution(d: Path, iid: np.ndarray) -> np.ndarray:
+    # PrepOptions.covariates places Het last, after any PCs.
+    summary = pd.read_table(d / "mcmc.summary")
+    beta = summary.loc[summary["id"] == "fixed/coefficients", "mean"].iloc[-1]
+    pred = pd.read_table(d / "pred.het", index_col="IID", dtype={"IID": str})["het"]
+    return beta * pred.loc[iid].to_numpy()
+
+
+def _predict(
+    bfile: Path, effect: Path, lut: Path, output: Path, options: PrepOptions
+) -> None:
     effects = pd.read_table(effect, dtype={"SNP": str, "A1": str, "A2": str})
     with open_bed(bfile.with_suffix(".bed")) as bed:
         # The LUT follows the effect rows, including their allele orientation.
@@ -212,11 +242,14 @@ def _predict(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
         encoded = gelexy.encode(
             dosages, gelexy.GeneticMode.A | gelexy.GeneticMode.D, lut
         )
+        dominance = encoded[gelexy.GeneticMode.D] @ effects["BETA_D"].to_numpy()
+        if options.include_het:
+            dominance += _het_contribution(output.parent, bed.iid)
         pd.DataFrame(
             {
                 "FID": bed.fid,
                 "IID": bed.iid,
                 "A": encoded[gelexy.GeneticMode.A] @ effects["BETA_A"].to_numpy(),
-                "D": encoded[gelexy.GeneticMode.D] @ effects["BETA_D"].to_numpy(),
+                "D": dominance,
             }
         ).to_csv(output, sep="\t", index=False)

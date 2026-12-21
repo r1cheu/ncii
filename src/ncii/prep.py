@@ -90,5 +90,5 @@ def tasks(
             yield {
                 "basename": "het",
                 "name": trait,
-                **genotype.het(d / "filtered", d / "het"),
+                **genotype.het(d / "pruned", d / "het"),
             }

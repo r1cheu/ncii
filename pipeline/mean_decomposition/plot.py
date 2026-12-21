@@ -5,30 +5,33 @@ from typing import Any
 
 import matplotlib.lines as mlines
 import matplotlib.patches as mpatches
+import matplotlib.patheffects as path_effects
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from doit.tools import create_folder
-from matplotlib import gridspec
 from matplotlib.axes import Axes
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator, MultipleLocator
+from matplotlib.transforms import ScaledTranslation
 from scipy.stats import gaussian_kde
 
 from ncii.heterosis import GeneticComponent, HeterosisMetric
 
-FORMATS: tuple[str, ...] = ("svg", "png")
+FORMATS: tuple[str, ...] = ("pdf", "svg", "png")
 _PLOT_LOCK = threading.Lock()
 
 PALETTE: dict[str, str] = {
-    "additive": "#2B5C8F",
-    "dominance": "#E06C3E",
-    "net": "#0F172A",
-    "density": "#C6C6C6",
-    "interval_95": "#EAE6C8",
-    "interval_80": "#C3DA9B",
-    "interval_50": "#8AB570",
-    "text": "#1E293B",
-    "spine": "#475569",
+    "additive": "#2878B5",
+    "dominance": "#DB692D",
+    "covariance": "#72559B",
+    "net": "#171717",
+    "density": "#D6DADD",
+    "interval_95": "#C4E3DD",
+    "interval_80": "#7CC1B5",
+    "interval_50": "#32998A",
+    "text": "#171717",
+    "spine": "#333333",
 }
 
 TRAIT_SHORT_LABELS: dict[str, str] = {
@@ -51,8 +54,8 @@ TRAIT_SHORT_LABELS: dict[str, str] = {
 }
 
 GROUP_TITLES: dict[str, str] = {
-    "yield": "Yield-Related Traits",
-    "morph": "Morphological Traits",
+    "yield": "Yield-related traits",
+    "morph": "Morphological traits",
 }
 
 METRIC_LABELS: dict[HeterosisMetric, str] = {
@@ -62,7 +65,6 @@ METRIC_LABELS: dict[HeterosisMetric, str] = {
 }
 
 _PANEL_A_BOUNDS: tuple[float, float] = (-80.0, 180.0)
-_PANEL_B_BOUNDS: tuple[float, float] = (-250.0, 260.0)
 
 
 def _configure_mpl() -> None:
@@ -70,16 +72,25 @@ def _configure_mpl() -> None:
     plt.rcParams.update(
         {
             "font.family": "sans-serif",
-            "font.sans-serif": ["DejaVu Sans", "Arial", "Helvetica"],
+            "font.sans-serif": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
             "svg.fonttype": "none",
-            "axes.linewidth": 0.9,
+            "font.size": 5.5,
+            "axes.linewidth": 0.5,
+            "axes.labelsize": 6,
+            "axes.labelpad": 3,
+            "text.color": PALETTE["text"],
+            "axes.labelcolor": PALETTE["text"],
+            "xtick.major.size": 2.2,
+            "xtick.major.width": 0.5,
+            "xtick.major.pad": 2,
+            "ytick.major.pad": 3,
         }
     )
 
 
-def _save_figure(figure: Figure, out_prefix: Path, dpi: int = 300) -> None:
+def _save_figure(figure: Figure, out_prefix: Path, dpi: int = 600) -> None:
     for fmt in FORMATS:
         path = Path(f"{out_prefix}.{fmt}")
         if fmt == "png":
@@ -91,58 +102,46 @@ def _save_figure(figure: Figure, out_prefix: Path, dpi: int = 300) -> None:
 
 def _format_panel_axis(
     axis: Axes,
-    trait_count: int,
+    letter: str,
     title: str,
     xlabel: str,
     legend_handles: list[Any],
-    legend_columns: int,
-    legend_kwargs: dict[str, Any],
-    *,
-    hide_left_spine: bool = False,
 ) -> None:
-    axis.set_ylim(-0.55, trait_count - 0.35)
-    axis.set_xlabel(xlabel, fontsize=9.5, fontweight="bold", color=PALETTE["text"])
-    axis.set_title(
-        title,
-        loc="left",
-        fontsize=10.8,
-        fontweight="bold",
-        pad=32,
-        color=PALETTE["text"],
-    )
+    axis.set_xlabel(xlabel)
+    for x, label, size in ((0, letter, 8), (10, title, 6.5)):
+        axis.annotate(
+            label,
+            (0, 1),
+            xycoords="axes fraction",
+            xytext=(x, 14),
+            textcoords="offset points",
+            fontsize=size,
+            fontweight="bold",
+        )
     axis.legend(
         handles=legend_handles,
-        loc="lower left",
-        bbox_to_anchor=(0.0, 1.015),
-        frameon=True,
-        facecolor="#FFFFFF",
-        edgecolor="#CBD5E1",
-        ncol=legend_columns,
-        **legend_kwargs,
+        loc="center left",
+        bbox_to_anchor=(0, 1),
+        bbox_transform=axis.transAxes
+        + ScaledTranslation(0, 5 / 72, axis.figure.dpi_scale_trans),
+        frameon=False,
+        borderaxespad=0,
+        borderpad=0,
+        ncol=len(legend_handles),
+        fontsize=5,
+        columnspacing=0.70,
+        handlelength=1.0,
+        handletextpad=0.35,
     )
-    for spine_name in ("top", "right"):
-        axis.spines[spine_name].set_visible(False)
-    for spine_name in ("left", "bottom"):
-        axis.spines[spine_name].set_color(PALETTE["spine"])
-    axis.tick_params(colors=PALETTE["text"], labelsize=8.8)
+    axis.spines[["top", "right", "left"]].set_visible(False)
+    axis.spines["bottom"].set_color(PALETTE["spine"])
+    axis.tick_params(axis="y", length=0)
     axis.set_axisbelow(True)
-    if hide_left_spine:
-        axis.spines["left"].set_visible(False)
-        axis.tick_params(axis="y", length=0)
-
-
-def _nice_tick_step(span: float, target_ticks: int = 6) -> float:
-    raw = max(span / target_ticks, 1e-6)
-    for step in (5.0, 10.0, 20.0, 25.0, 40.0, 50.0, 100.0):
-        if raw <= step:
-            return step
-    return 100.0
 
 
 def _draw_distribution_panel(
     axis: Axes,
-    heterosis_paths: Mapping[str, Path],
-    traits: Sequence[str],
+    data_by_trait: Mapping[str, pd.DataFrame],
     metric: HeterosisMetric,
     y_positions: list[int],
 ) -> None:
@@ -150,13 +149,8 @@ def _draw_distribution_panel(
     q025_values: list[float] = []
     q975_values: list[float] = []
 
-    for trait in traits:
-        df = pd.read_table(
-            heterosis_paths[trait],
-            usecols=["metric", "obs", "obs_ref"],
-            dtype={"metric": str},
-        )
-        sub = df[(df["metric"] == metric) & (df["obs_ref"] != 0.0)].dropna()
+    for trait, df in data_by_trait.items():
+        sub = df[df["obs_ref"] != 0.0]
         rel_pct = (sub["obs"] / sub["obs_ref"] * 100.0).to_numpy(dtype=np.float64)
         relative_by_trait[trait] = rel_pct
         if len(rel_pct) >= 2:
@@ -177,12 +171,9 @@ def _draw_distribution_panel(
 
     density_height = 0.60
     interval_height = 0.22
-    axis.axvline(
-        0.0, color=PALETTE["spine"], linewidth=1.0, linestyle="--", alpha=0.85, zorder=1
-    )
+    axis.axvline(0.0, color="#777777", linewidth=0.45, linestyle=(0, (3, 2)), zorder=1)
 
-    for y_center, trait in zip(y_positions, traits, strict=True):
-        rel_pct = relative_by_trait[trait]
+    for y_center, rel_pct in zip(y_positions, relative_by_trait.values(), strict=True):
         if len(rel_pct) < 2:
             continue
 
@@ -252,26 +243,18 @@ def _draw_distribution_panel(
             [y_base + interval_height * 0.5],
             color="#111111",
             edgecolors="none",
-            s=15,
+            s=6,
             zorder=6,
         )
 
-    axis.set_yticks(y_positions)
-    axis.set_yticklabels([TRAIT_SHORT_LABELS[trait] for trait in traits], fontsize=9.2)
     axis.set_xlim(x_min, x_max)
-    step = _nice_tick_step(x_max - x_min)
-    first_tick = float(np.ceil(x_min / step) * step)
-    x_ticks = np.arange(first_tick, x_max + 0.5 * step, step)
-    x_ticks = x_ticks[(x_ticks >= x_min) & (x_ticks <= x_max)]
-    axis.set_xticks(x_ticks)
-    axis.set_xticklabels([f"{int(round(tick))}%" for tick in x_ticks])
-
+    axis.xaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
     metric_label = METRIC_LABELS[metric]
     _format_panel_axis(
         axis,
-        len(traits),
-        f"A   Observed {metric_label} distribution",
-        f"Observed relative {metric_label} (%)",
+        "a",
+        f"Observed {metric} distribution",
+        f"Relative {metric_label} (%)",
         [
             mpatches.Patch(facecolor=PALETTE["density"], alpha=0.84, label="Density"),
             mpatches.Patch(facecolor=PALETTE["interval_95"], label="95%"),
@@ -283,18 +266,10 @@ def _draw_distribution_panel(
                 color="#111111",
                 marker="o",
                 linestyle="None",
-                markersize=4.0,
+                markersize=2.4,
                 label="Median",
             ),
         ],
-        5,
-        {
-            "fontsize": 7.6,
-            "columnspacing": 0.65,
-            "handlelength": 1.1,
-            "handletextpad": 0.35,
-        },
-        hide_left_spine=True,
     )
 
 
@@ -304,268 +279,185 @@ def _draw_mean_panel(
     traits: Sequence[str],
     metric: HeterosisMetric,
     y_positions: list[int],
-) -> bool:
-    mean_table = (
-        metric_summary.pivot(index="trait", columns="component", values="mean_ratio")
-        * 100.0
-    )
-    in_bounds: list[float] = [0.0, 100.0]
-    for trait in traits:
-        if trait not in mean_table.index:
-            continue
-        for component in GeneticComponent:
-            value = float(mean_table.loc[trait, component])
-            if np.isfinite(value) and _PANEL_B_BOUNDS[0] <= value <= _PANEL_B_BOUNDS[1]:
-                in_bounds.append(value)
+) -> None:
+    # Scale the mean contrasts together so A + D remains the predicted mean.
+    means = metric_summary.pivot(index="trait", columns="component", values="pred_mean")
+    observed = metric_summary[
+        metric_summary["component"] == GeneticComponent.AD
+    ].set_index("trait")
+    means["Obs"] = observed["obs_mean"]
+    percentages = means.div(observed["obs_ref_mean"], axis=0).loc[list(traits)] * 100
+    additive = percentages[GeneticComponent.A].to_numpy()
+    dominance = percentages[GeneticComponent.D].to_numpy()
+    net = percentages[GeneticComponent.AD].to_numpy()
+    obs = percentages["Obs"].to_numpy()
 
-    bar_min = max(
-        _PANEL_B_BOUNDS[0], float(np.floor((min(in_bounds) - 15.0) / 25.0) * 25.0)
+    y = np.asarray(y_positions)
+    bar_height = 0.17
+    middle_height = 0.19
+    bar_offset = (middle_height + bar_height) / 2
+    axis.axvline(0, color=PALETTE["spine"], linewidth=0.45, zorder=1)
+    outer_edge = bar_offset + bar_height / 2
+    axis.vlines(
+        additive,
+        y - outer_edge,
+        y + outer_edge,
+        color=PALETTE["spine"],
+        linewidth=0.4,
+        zorder=2.5,
     )
-    bar_max = min(
-        _PANEL_B_BOUNDS[1], float(np.ceil((max(in_bounds) + 15.0) / 25.0) * 25.0)
-    )
-    span = max(bar_max - bar_min, 100.0)
-    x_min = bar_min - 0.04 * span
-    x_max = bar_max + 0.30 * span
-
-    axis.axvline(0.0, color="#334155", linewidth=1.05, zorder=2)
-    axis.axvline(
-        100.0,
-        color=PALETTE["net"],
-        linewidth=1.15,
-        linestyle="--",
-        alpha=0.82,
+    bars_a = axis.barh(
+        y + bar_offset,
+        additive,
+        height=bar_height,
+        color=PALETTE["additive"],
+        linewidth=0,
         zorder=2,
+        label="A",
+    )
+    bars_d = axis.barh(
+        y - bar_offset,
+        dominance,
+        left=additive,
+        height=bar_height,
+        color=PALETTE["dominance"],
+        linewidth=0,
+        zorder=2,
+        label="D",
     )
 
-    any_clipped = False
-    for y_center, trait in zip(y_positions, traits, strict=True):
-        if trait not in mean_table.index:
-            continue
-        additive_pct = float(mean_table.loc[trait, GeneticComponent.A])
-        dominance_pct = float(mean_table.loc[trait, GeneticComponent.D])
-        net_pct = float(mean_table.loc[trait, GeneticComponent.AD])
-        if not (
-            np.isfinite(additive_pct)
-            and np.isfinite(dominance_pct)
-            and np.isfinite(net_pct)
-        ):
-            continue
-
-        same_direction = additive_pct * dominance_pct >= 0.0
-        bar_clipped = (
-            additive_pct < bar_min
-            or additive_pct > bar_max
-            or dominance_pct < bar_min
-            or dominance_pct > bar_max
-            or net_pct < bar_min
-            or net_pct > bar_max
-        )
-        any_clipped = any_clipped or bar_clipped
-
-        if same_direction:
-            drawn_total = float(np.clip(net_pct, bar_min, bar_max))
-            if abs(net_pct) > 1e-9 and (net_pct < bar_min or net_pct > bar_max):
-                drawn_additive = drawn_total * (additive_pct / net_pct)
-            else:
-                drawn_additive = float(np.clip(additive_pct, bar_min, bar_max))
-            dom_start = drawn_additive
-            dom_end = drawn_total
-            dom_width = dom_end - dom_start
-        else:
-            drawn_additive = float(np.clip(additive_pct, bar_min, bar_max))
-            dom_start = 0.0
-            dom_end = float(np.clip(dominance_pct, bar_min, bar_max))
-            dom_width = dom_end
-
-        axis.barh(
-            y_center,
-            drawn_additive,
-            height=0.52,
-            color=PALETTE["additive"],
-            alpha=0.90,
-            edgecolor="white",
-            linewidth=0.7,
-            zorder=3,
-        )
-
-        if abs(dom_width) > 1e-9:
-            axis.barh(
-                y_center,
-                dom_width,
-                left=dom_start,
-                height=0.52,
-                color=PALETTE["dominance"],
-                alpha=0.90,
-                edgecolor="white",
-                linewidth=0.7,
-                zorder=3,
-            )
-
-        drawn_net = float(np.clip(net_pct, bar_min, bar_max))
-        axis.scatter(
-            [drawn_net],
-            [y_center],
-            marker="D",
-            s=40,
-            color=PALETTE["net"],
-            edgecolor="#FFFFFF",
-            linewidth=0.95,
-            zorder=5,
-        )
-
-        right_anchor = (
-            max(0.0, drawn_net)
-            if same_direction
-            else max(0.0, drawn_additive, dom_end, drawn_net)
-        )
-        label = f"{net_pct:.0f}%" if abs(net_pct) >= 200.0 else f"{net_pct:.1f}%"
-        if bar_clipped:
-            label = f"{label}*"
-        axis.text(
-            right_anchor + 0.025 * span,
-            y_center,
-            label,
-            va="center",
-            ha="left",
-            fontsize=8.3,
-            fontweight="bold",
-            color=PALETTE["text"],
-        )
-
-    axis.set_yticks(y_positions)
-    axis.set_yticklabels([])
-    axis.set_xlim(x_min, x_max)
-    step = _nice_tick_step(bar_max - bar_min, target_ticks=5)
-    first_tick = float(np.ceil(bar_min / step) * step)
-    ticks = np.arange(first_tick, bar_max + 0.5 * step, step)
-    ticks = ticks[(ticks >= bar_min) & (ticks <= bar_max)]
-    axis.set_xticks(ticks)
-    axis.set_xticklabels([f"{int(round(tick))}%" for tick in ticks])
-
-    metric_label = METRIC_LABELS[metric]
+    # Match the bars in print units, including the circle stroke and diamond tips.
+    panel_height_pt = axis.bbox.height * 72 / axis.figure.dpi
+    marker_height = bar_height * panel_height_pt / np.ptp(axis.get_ylim())
+    circle_stroke = 0.4
+    measured = axis.scatter(
+        obs,
+        y,
+        marker="o",
+        s=(marker_height - circle_stroke) ** 2,
+        facecolors="white",
+        edgecolors=PALETTE["net"],
+        linewidths=circle_stroke,
+        zorder=3,
+        label="Observed",
+    )
+    predicted = axis.scatter(
+        net,
+        y,
+        marker="D",
+        s=marker_height**2 / 2,
+        color=PALETTE["net"],
+        edgecolors="none",
+        path_effects=[path_effects.withStroke(linewidth=0.45, foreground="white")],
+        zorder=4,
+        label="Predicted",
+    )
+    axis.use_sticky_edges = False
+    axis.margins(x=0.07)
+    axis.xaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 2.5, 5, 10]))
+    reference = {
+        HeterosisMetric.BPH: "better-parent",
+        HeterosisMetric.MPH: "mid-parent",
+        HeterosisMetric.BFH: "paternal",
+    }[metric]
     _format_panel_axis(
         axis,
-        len(traits),
-        "B   Mean decomposition (A vs D)",
-        f"Predicted mean (% of observed {metric_label})",
-        [
-            mpatches.Patch(color=PALETTE["additive"], alpha=0.90, label="A"),
-            mpatches.Patch(color=PALETTE["dominance"], alpha=0.90, label="D"),
-            mlines.Line2D(
-                [],
-                [],
-                color=PALETTE["net"],
-                marker="D",
-                linestyle="None",
-                markersize=5.0,
-                label="Net A+D",
-            ),
-            mlines.Line2D(
-                [],
-                [],
-                color=PALETTE["net"],
-                linestyle="--",
-                linewidth=1.1,
-                label="Obs (100%)",
-            ),
-        ],
-        4,
-        {"fontsize": 7.8, "columnspacing": 0.8, "handletextpad": 0.35},
+        "b",
+        "Mean decomposition",
+        f"Difference (% of {reference} mean)",
+        [bars_a, bars_d, predicted, measured],
     )
-    return any_clipped
 
 
-def _ols_r2(frame: pd.DataFrame) -> np.ndarray:
-    """Fit A-only and joint A+D models with intercepts on the same complete cases."""
-    data = frame[["obs", "pred_A", "pred_D"]].to_numpy(dtype=np.float64)
-    data = data[np.isfinite(data).all(axis=1)]
-    if len(data) < 2 or np.ptp(data[:, 0]) == 0:
-        return np.full(2, np.nan)
-
-    y, additive, dominance = data.T
-    total = np.sum((y - y.mean()) ** 2)
-    scores = []
-    for predictors in ((additive,), (additive, dominance)):
-        design = np.column_stack((np.ones_like(y), *predictors))
-        coef = np.linalg.lstsq(design, y, rcond=None)[0]
-        residual = y - design @ coef
-        scores.append(1.0 - (residual @ residual) / total)
-    return np.clip(scores, 0.0, 1.0)
-
-
-def _draw_variation_panel(
+def _draw_prediction_panel(
     axis: Axes,
-    heterosis_paths: Mapping[str, Path],
     metric_summary: pd.DataFrame,
     traits: Sequence[str],
+    y_positions: list[int],
+) -> None:
+    # Use the original test predictions for all three correlations, including A+D.
+    correlations = metric_summary.pivot(
+        index="trait", columns="component", values="corr"
+    ).loc[list(traits)]
+    axis.set_xlim(
+        min(-0.10, correlations.min().min() - 0.05),
+        max(0.85, correlations.max().max() + 0.05),
+    )
+    axis.xaxis.set_major_locator(MultipleLocator(0.2))
+    axis.axvline(0, color="#606060", linewidth=0.45, zorder=1)
+
+    components = [
+        (GeneticComponent.A, 0.23, "additive", "o", 9),
+        (GeneticComponent.D, 0.0, "dominance", "s", 9),
+        (GeneticComponent.AD, -0.23, "net", "D", 7),
+    ]
+    handles = []
+    y = np.asarray(y_positions)
+    for component, offset, key, marker, size in components:
+        values = correlations[component].to_numpy()
+        axis.hlines(y + offset, 0, values, color=PALETTE[key], linewidth=0.6, zorder=2)
+        points = axis.scatter(
+            values,
+            y + offset,
+            marker=marker,
+            s=size,
+            color=PALETTE[key],
+            edgecolors="none",
+            label=str(component),
+            zorder=3,
+        )
+        handles.append(points)
+
+    _format_panel_axis(
+        axis, "c", "Predictive ability", "Pearson correlation (r)", handles
+    )
+
+
+def _variance_percentages(data: pd.DataFrame) -> np.ndarray:
+    # Across hybrids, Var(A+D) = Var(A) + Var(D) + 2 Cov(A,D).
+    additive = data[GeneticComponent.A.pred_column]
+    dominance = data[GeneticComponent.D.pred_column]
+    total = data[GeneticComponent.AD.pred_column].var()
+    terms = np.array([additive.var(), dominance.var(), 2 * additive.cov(dominance)])
+    return 100 * terms / total
+
+
+def _draw_variance_panel(
+    axis: Axes,
+    data_by_trait: Mapping[str, pd.DataFrame],
     metric: HeterosisMetric,
     y_positions: list[int],
 ) -> None:
-    scores = []
-    for trait in traits:
-        frame = pd.read_table(
-            heterosis_paths[trait], usecols=["metric", "obs", "pred_A", "pred_D"]
-        )
-        scores.append(_ols_r2(frame[frame["metric"] == metric]))
-
-    percentages = 100 * np.asarray(scores)
-    peak = np.nanmax(percentages, initial=0.0)
-    limit = max(50.0, np.ceil(peak / 10) * 10)
-    axis.set_xlim(0, max(56.0, peak * 1.55))
-    ticks = np.arange(0, limit + 1, 10 if limit <= 60 else 20)
-    axis.set_xticks(ticks, [f"{tick:.0f}%" for tick in ticks])
-    axis.set_yticks(y_positions)
-    axis.set_yticklabels([])
-    additive, joint = percentages.T
-    dominance_gain = np.maximum(joint - additive, 0.0)
+    percentages = np.stack([_variance_percentages(df) for df in data_by_trait.values()])
+    # A negative covariance can put either variance above 100%.
+    axis.set_xlim(min(-100, percentages.min() - 5), max(125, percentages.max() + 5))
+    axis.xaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
+    axis.axvline(0, color=PALETTE["spine"], linewidth=0.45, zorder=1)
+    axis.axvline(100, color="#858585", linewidth=0.4, linestyle=(0, (3, 2)), zorder=1)
+    components = [
+        ("Var(A)", "additive", 0.22),
+        ("Var(D)", "dominance", 0.0),
+        ("2Cov(A, D)", "covariance", -0.22),
+    ]
     handles = []
-    for width, left, key, label in (
-        (additive, 0.0, "additive", r"Additive ($R^2_A$)"),
-        (dominance_gain, additive, "dominance", r"Dominance gain ($\Delta R^2_{D|A}$)"),
-    ):
-        axis.barh(
-            y_positions,
-            width,
-            left=left,
-            height=0.52,
+    y = np.asarray(y_positions)
+    for (label, key, offset), values in zip(components, percentages.T, strict=True):
+        bars = axis.barh(
+            y + offset,
+            values,
+            height=0.17,
             color=PALETTE[key],
-            alpha=0.9,
-            edgecolor="white",
-            linewidth=0.7,
-            zorder=3,
+            linewidth=0,
+            label=label,
+            zorder=2,
         )
-        handles.append(mpatches.Patch(color=PALETTE[key], alpha=0.9, label=label))
-    correlations = (
-        metric_summary.loc[metric_summary["component"] == GeneticComponent.AD]
-        .set_index("trait")["corr"]
-        .reindex(traits)
-    )
-    for y, value, gain, corr in zip(
-        y_positions, joint, dominance_gain, correlations, strict=True
-    ):
-        if not np.isfinite(value):
-            continue
-        r_label = f"{corr:.2f}" if np.isfinite(corr) else "NA"
-        share_label = f"{gain / value:.0%}" if value > 0 else "NA"
-        axis.text(
-            value + 0.9,
-            y,
-            f"r={r_label} (D:{share_label})",
-            va="center",
-            fontsize=8.3,
-            fontweight="bold",
-            color=PALETTE["net"],
-        )
-
+        handles.append(bars)
     _format_panel_axis(
         axis,
-        len(traits),
-        "C   Predictive-power decomposition",
-        f"Observed {METRIC_LABELS[metric]} variance explained (R², %)",
+        "d",
+        f"Variance of predicted {metric}",
+        "Component (% of predicted variance)",
         handles,
-        2,
-        {"fontsize": 7.8, "columnspacing": 0.9, "handletextpad": 0.4},
     )
 
 
@@ -577,12 +469,11 @@ def heterosis_decomposition(
     output_prefix: Path | str,
     group: str,
 ) -> dict[str, Any]:
-    """Build a doit task dict plotting 3-panel heterosis decomposition figures."""
+    """Plot observed heterosis, mean components, prediction and predicted variance."""
     summary_file = Path(summary_path)
     trait_files = {trait: Path(heterosis_paths[trait]) for trait in traits}
     out = Path(output_prefix)
     group_title = GROUP_TITLES[group]
-    metric_label = METRIC_LABELS[metric]
 
     def _run() -> None:
         summary_df = pd.read_table(
@@ -591,61 +482,66 @@ def heterosis_decomposition(
         metric_summary = summary_df[
             (summary_df["metric"] == metric) & summary_df["trait"].isin(traits)
         ]
-        y_positions = list(range(len(traits) - 1, -1, -1))
-        fig_height = max(5.2, 0.72 * len(traits) + 1.45)
+        # Test sets with only paternal references have BFH but no BPH or MPH.
+        if metric_summary.empty:
+            return
+        data_by_trait = {}
+        for trait, path in trait_files.items():
+            data = pd.read_table(path)
+            data_by_trait[trait] = data[data["metric"] == metric]
 
-        with _PLOT_LOCK:
+        y_positions = list(range(len(traits) - 1, -1, -1))
+        labels = [TRAIT_SHORT_LABELS[trait] for trait in traits]
+        abbreviations = [label.rsplit("(", 1)[1].removesuffix(")") for label in labels]
+        # Dimensions in points, laid out for a 183 mm double-column figure.
+        width = 183 / 25.4 * 72
+        panel_height = 20 * len(traits)
+        height = 2 * panel_height + 106
+        with _PLOT_LOCK, plt.rc_context():
             _configure_mpl()
-            figure = plt.figure(
-                figsize=(16.8, fig_height), dpi=180, facecolor="#FFFFFF"
+            figure, panels = plt.subplots(
+                2, 2, figsize=(width / 72, height / 72), facecolor="white"
             )
-            grid = gridspec.GridSpec(
-                1,
-                3,
-                width_ratios=[1.15, 1.0, 1.0],
-                wspace=0.12,
-                left=0.145,
-                right=0.985,
-                top=1.0 - 1.15 / fig_height,
-                bottom=0.72 / fig_height,
+            figure.subplots_adjust(
+                wspace=0.16,
+                hspace=53 / panel_height,
+                left=79 / width,
+                right=1 - 8 / width,
+                top=1 - 26 / height,
+                bottom=27 / height,
             )
-            panel_distribution, panel_mean, panel_variation = (
-                figure.add_subplot(grid[index]) for index in range(3)
+            (panel_distribution, panel_mean), (panel_prediction, panel_variance) = (
+                panels
             )
+            for panel in (panel_mean, panel_prediction, panel_variance):
+                for row in y_positions[:-1]:
+                    panel.axhline(row - 0.5, color="#D1D5D8", linewidth=0.3, zorder=0)
+            for panel in (panel_distribution, panel_prediction):
+                panel.set_ylim(-0.55, len(traits) - 0.45)
+                panel.set_yticks(y_positions, labels, fontsize=5.5)
+                panel.annotate(
+                    group_title,
+                    (0, 1),
+                    xycoords="axes fraction",
+                    xytext=(-3, 5),
+                    textcoords="offset points",
+                    ha="right",
+                    va="center",
+                    fontsize=5.5,
+                    fontweight="bold",
+                )
+            for panel in (panel_mean, panel_variance):
+                panel.set_ylim(-0.55, len(traits) - 0.45)
+                panel.set_yticks(y_positions, abbreviations, fontsize=5.5)
 
             _draw_distribution_panel(
-                panel_distribution, trait_files, traits, metric, y_positions
+                panel_distribution, data_by_trait, metric, y_positions
             )
-            mean_clipped = _draw_mean_panel(
-                panel_mean, metric_summary, traits, metric, y_positions
+            _draw_mean_panel(panel_mean, metric_summary, traits, metric, y_positions)
+            _draw_prediction_panel(
+                panel_prediction, metric_summary, traits, y_positions
             )
-            _draw_variation_panel(
-                panel_variation,
-                trait_files,
-                metric_summary,
-                traits,
-                metric,
-                y_positions,
-            )
-
-            figure.suptitle(
-                f"{group_title} — {metric_label}",
-                fontsize=12.0,
-                fontweight="bold",
-                color="#111111",
-                y=1.0 - 0.16 / fig_height,
-            )
-            if mean_clipped:
-                figure.text(
-                    0.5,
-                    0.04 / fig_height,
-                    "* Panel B bars clipped to display bounds; "
-                    "label shows exact net A+D percentage.",
-                    ha="center",
-                    va="bottom",
-                    fontsize=8.0,
-                    color="#555555",
-                )
+            _draw_variance_panel(panel_variance, data_by_trait, metric, y_positions)
             _save_figure(figure, out)
 
     return {

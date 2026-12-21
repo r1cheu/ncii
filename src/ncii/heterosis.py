@@ -176,6 +176,7 @@ def _summary_rows(trait: str, data: pd.DataFrame) -> list[dict[str, object]]:
     for metric, group in data.groupby("metric", sort=False):
         obs = group["obs"]
         obs_mean = obs.mean()
+        obs_ref_mean = group["obs_ref"].mean()
         for component in GeneticComponent:
             pred = group[component.pred_column]
             pred_mean = pred.mean()
@@ -186,6 +187,7 @@ def _summary_rows(trait: str, data: pd.DataFrame) -> list[dict[str, object]]:
                     "component": component,
                     "n": len(group),
                     "obs_mean": obs_mean,
+                    "obs_ref_mean": obs_ref_mean,
                     "pred_mean": pred_mean,
                     "mean_ratio": pred_mean / obs_mean if obs_mean != 0 else np.nan,
                     "corr": obs.corr(pred),
