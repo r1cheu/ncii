@@ -1,30 +1,28 @@
 [resources]
 total_cores = 24
-threads = 6
+threads = 1
 
 # Paths relative to the repository root. Omit ridge to disable the ridge effect.
 [input]
 phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
 bfile = "data/pseudo_1127"
-gwas_dir = "data/v8223_pseudo_indica_train_tl"
-train_list = "data/tl_train_GSID.list"
-test_list = "data/tl_test_GSID.list"
+sample_list = "data/TL_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
 ridge = "data/songjiang2025_ridge_GSID.tsv"
 
 [params]
-marker_mode = "qtl"  # qtl | genome (LD-pruned SNPs per trait)
+folds = 5              # Hold out whole maternal families across all traits.
+repeats = 5
+seed = 42              # Seed for the sequence of maternal splits.
 random_pve = 0.1       # Prior variance fraction for ridge when enabled.
 min_geno_count = 10
-clump_p1 = 1e-05
-clump_p2 = 0.0001
-het = false
+het = true
 pca = 5                # Set to 0 to disable PCA.
 low_better_traits = []
 
 [mcmc]
-iters = 50000
-burn_in = 10000
-thin = 10
+iters = 30000
+burn_in = 20000
+thin = 5
 
 [traits]
 PlantHeight = 0

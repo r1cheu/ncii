@@ -2,13 +2,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 from doit.tools import create_folder
-
-from ncii.io import read_samples
 
 
 class HeterosisMetric(StrEnum):
@@ -120,53 +118,67 @@ def _compute_metrics(
     return pd.concat(frames, ignore_index=True)
 
 
-def evaluate(
-    pred: Path | str,
-    phenotype: Path | str,
-    sample: Path | str,
+def maternal_folds(
+    samples: pd.DataFrame, *, n_folds: int, repeats: int, seed: int
+) -> pd.DataFrame:
+    """Shuffle mothers once per repeat and share the resulting splits across traits."""
+    hybrids = samples[samples["IID"].str.contains("~", regex=False)].copy()
+    hybrids[["Mother", "Father"]] = hybrids["IID"].str.split("~", n=1, expand=True)
+    mothers = np.sort(hybrids["Mother"].unique())
+    rng = np.random.default_rng(seed)
+    frames = []
+    for repeat in range(1, repeats + 1):
+        groups = np.array_split(rng.permutation(mothers), n_folds)
+        assignment = {
+            mother: fold
+            for fold, group in enumerate(groups, start=1)
+            for mother in group
+        }
+        frames.append(
+            hybrids.assign(repeat=repeat, fold=hybrids["Mother"].map(assignment))
+        )
+    return pd.concat(frames, ignore_index=True)
+
+
+def evaluate_cv(
+    predictions: Mapping[tuple[int, int], Path],
+    folds: Path,
+    phenotype: Path,
     trait: str,
-    output: Path | str,
+    output: Path,
     *,
     bph_mode: BetterParentMode = BetterParentMode.MAX,
 ) -> dict[str, Any]:
-    """Build a doit task dict computing per-hybrid observed and predicted heterosis."""
-    pred_path = Path(pred)
-    pheno_path = Path(phenotype)
-    sample_path = Path(sample)
-    out = Path(output)
+    """Pool out-of-fold contrasts after matching each F1 to its own fold's parents."""
 
     def _run() -> None:
-        sep = "~"
-        sample_df = read_samples(sample_path)
-        hybrids = sample_df.loc[sample_df["IID"].str.contains(sep, regex=False)].copy()
-        parents = hybrids["IID"].str.split(sep, n=1, expand=True)
-        hybrids["Mother"] = parents[0]
-        hybrids["Father"] = parents[1]
-
-        pred_by_id = pd.read_table(
-            pred_path, index_col="IID", dtype={"IID": str, "A": float, "D": float}
+        hybrids = pd.read_table(
+            folds, dtype={"FID": str, "IID": str, "Mother": str, "Father": str}
         )
         obs_by_id = pd.read_table(
-            pheno_path,
+            phenotype,
             usecols=["IID", trait],
             index_col="IID",
             dtype={"IID": str, trait: float},
         )[trait]
-
-        obs = _Triplet.from_mapping(hybrids, obs_by_id)
-        additive = _Triplet.from_mapping(hybrids, pred_by_id["A"])
-        dominance = _Triplet.from_mapping(hybrids, pred_by_id["D"])
-
-        df = _compute_metrics(hybrids, obs, additive, dominance, bph_mode)
-        df.to_csv(out, sep="\t", index=False)
+        frames = []
+        splits = hybrids.groupby(["repeat", "fold"])
+        for (repeat, fold), pred_path in predictions.items():
+            test = cast(pd.DataFrame, splits.get_group((repeat, fold)))
+            pred_by_id = pd.read_table(pred_path, index_col="IID", dtype={"IID": str})
+            obs = _Triplet.from_mapping(test, obs_by_id)
+            additive = _Triplet.from_mapping(test, pred_by_id["A"])
+            dominance = _Triplet.from_mapping(test, pred_by_id["D"])
+            frame = _compute_metrics(test, obs, additive, dominance, bph_mode)
+            frame.insert(2, "repeat", repeat)
+            frame.insert(3, "fold", fold)
+            frames.append(frame)
+        pd.concat(frames, ignore_index=True).to_csv(output, sep="\t", index=False)
 
     return {
-        "file_dep": [pred_path, pheno_path, sample_path],
-        "targets": [out],
-        "actions": [
-            (create_folder, [out.parent]),
-            _run,
-        ],
+        "file_dep": [folds, phenotype, *predictions.values()],
+        "targets": [output],
+        "actions": [(create_folder, [output.parent]), _run],
         "clean": True,
     }
 
@@ -189,6 +201,8 @@ def _summary_rows(trait: str, data: pd.DataFrame) -> list[dict[str, object]]:
                     "obs_mean": obs_mean,
                     "obs_ref_mean": obs_ref_mean,
                     "pred_mean": pred_mean,
+                    "pred_pct": 100 * pred_mean / obs_ref_mean,
+                    "obs_pct": 100 * obs_mean / obs_ref_mean,
                     "mean_ratio": pred_mean / obs_mean if obs_mean != 0 else np.nan,
                     "corr": obs.corr(pred),
                 }
@@ -196,27 +210,88 @@ def _summary_rows(trait: str, data: pd.DataFrame) -> list[dict[str, object]]:
     return rows
 
 
-def summarize(
-    heterosis_paths: Mapping[str, Path | str],
-    output: Path | str,
-) -> dict[str, Any]:
-    """Build a doit task dict summarizing heterosis evaluation across traits."""
-    paths = {trait: Path(path) for trait, path in heterosis_paths.items()}
-    out = Path(output)
+def _variance_rows(trait: str, data: pd.DataFrame) -> list[dict[str, object]]:
+    # Normalize within each repeat before averaging the signed percentages.
+    rows = []
+    for metric, group in data.groupby("metric", sort=False):
+        additive = group[GeneticComponent.A.pred_column]
+        dominance = group[GeneticComponent.D.pred_column]
+        total = group[GeneticComponent.AD.pred_column].var()
+        var_a = additive.var()
+        var_d = dominance.var()
+        cov = additive.cov(dominance)
+        rows.append(
+            {
+                "trait": trait,
+                "metric": metric,
+                "n": len(group),
+                "var_A": var_a,
+                "var_D": var_d,
+                "cov_AD": cov,
+                "var_pred_AD": total,
+                "pct_var_A": 100 * var_a / total,
+                "pct_var_D": 100 * var_d / total,
+                "pct_twice_cov_AD": 200 * cov / total,
+            }
+        )
+    return rows
+
+
+def _aggregate_repeats(data: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
+    """Give each complete CV repeat equal weight. Count each hybrid once."""
+    groups = data.groupby(keys, sort=False)
+    stats = [c for c in data.columns if c not in [*keys, "repeat", "n"]]
+    return pd.concat(
+        [
+            groups.agg(n=("n", "first"), repeats=("repeat", "size")),
+            groups[stats].mean(),
+            groups[stats].std().add_suffix("_sd"),
+        ],
+        axis=1,
+    ).reset_index()
+
+
+def summarize(heterosis_paths: Mapping[str, Path], out_dir: Path) -> dict[str, Any]:
+    """Report fold diagnostics, repeat estimates and their mean and SD."""
+    by_fold = out_dir / "heterosis_summary_by_fold.tsv"
+    by_repeat = out_dir / "heterosis_summary_by_repeat.tsv"
+    summary = out_dir / "heterosis_summary.tsv"
+    variance_by_repeat = out_dir / "variance_decomposition_by_repeat.tsv"
+    variance = out_dir / "variance_decomposition.tsv"
 
     def _run() -> None:
         rows = []
-        for trait, path in paths.items():
+        fold_rows = []
+        variance_rows = []
+        for trait, path in heterosis_paths.items():
             data = pd.read_table(path, dtype={"FID": str, "IID": str, "metric": str})
-            rows.extend(_summary_rows(trait, data))
-        pd.DataFrame(rows).to_csv(out, sep="\t", index=False)
+            for repeat, group in data.groupby("repeat"):
+                rows.extend(
+                    {"repeat": repeat, **row} for row in _summary_rows(trait, group)
+                )
+                variance_rows.extend(
+                    {"repeat": repeat, **row} for row in _variance_rows(trait, group)
+                )
+                for fold, test in group.groupby("fold"):
+                    fold_rows.extend(
+                        {"repeat": repeat, "fold": fold, **row}
+                        for row in _summary_rows(trait, test)
+                    )
+        pd.DataFrame(fold_rows).to_csv(by_fold, sep="\t", index=False)
+        estimates = pd.DataFrame(rows)
+        estimates.to_csv(by_repeat, sep="\t", index=False)
+        _aggregate_repeats(estimates, ["trait", "metric", "component"]).to_csv(
+            summary, sep="\t", index=False
+        )
+        variances = pd.DataFrame(variance_rows)
+        variances.to_csv(variance_by_repeat, sep="\t", index=False)
+        _aggregate_repeats(variances, ["trait", "metric"]).to_csv(
+            variance, sep="\t", index=False
+        )
 
     return {
-        "file_dep": list(paths.values()),
-        "targets": [out],
-        "actions": [
-            (create_folder, [out.parent]),
-            _run,
-        ],
+        "file_dep": list(heterosis_paths.values()),
+        "targets": [by_fold, by_repeat, summary, variance_by_repeat, variance],
+        "actions": [(create_folder, [out_dir]), _run],
         "clean": True,
     }

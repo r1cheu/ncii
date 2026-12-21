@@ -280,17 +280,17 @@ def _draw_mean_panel(
     metric: HeterosisMetric,
     y_positions: list[int],
 ) -> None:
-    # Scale the mean contrasts together so A + D remains the predicted mean.
-    means = metric_summary.pivot(index="trait", columns="component", values="pred_mean")
+    # Each repeat scales all contrasts by the same observed reference mean.
+    percentages = metric_summary.pivot(
+        index="trait", columns="component", values="pred_pct"
+    ).loc[list(traits)]
     observed = metric_summary[
         metric_summary["component"] == GeneticComponent.AD
     ].set_index("trait")
-    means["Obs"] = observed["obs_mean"]
-    percentages = means.div(observed["obs_ref_mean"], axis=0).loc[list(traits)] * 100
     additive = percentages[GeneticComponent.A].to_numpy()
     dominance = percentages[GeneticComponent.D].to_numpy()
     net = percentages[GeneticComponent.AD].to_numpy()
-    obs = percentages["Obs"].to_numpy()
+    obs = observed.loc[list(traits), "obs_pct"].to_numpy()
 
     y = np.asarray(y_positions)
     bar_height = 0.17
@@ -375,7 +375,7 @@ def _draw_prediction_panel(
     traits: Sequence[str],
     y_positions: list[int],
 ) -> None:
-    # Use the original test predictions for all three correlations, including A+D.
+    # Each correlation is the mean of the out-of-fold correlations across repeats.
     correlations = metric_summary.pivot(
         index="trait", columns="component", values="corr"
     ).loc[list(traits)]
@@ -413,25 +413,15 @@ def _draw_prediction_panel(
     )
 
 
-def _variance_percentages(data: pd.DataFrame) -> np.ndarray:
-    # Across hybrids, Var(A+D) = Var(A) + Var(D) + 2 Cov(A,D).
-    additive = data[GeneticComponent.A.pred_column]
-    dominance = data[GeneticComponent.D.pred_column]
-    total = data[GeneticComponent.AD.pred_column].var()
-    terms = np.array([additive.var(), dominance.var(), 2 * additive.cov(dominance)])
-    return 100 * terms / total
-
-
 def _draw_variance_panel(
     axis: Axes,
-    data_by_trait: Mapping[str, pd.DataFrame],
+    percentages: np.ndarray,
     metric: HeterosisMetric,
     y_positions: list[int],
 ) -> None:
-    percentages = np.stack([_variance_percentages(df) for df in data_by_trait.values()])
-    # A negative covariance can put either variance above 100%.
-    axis.set_xlim(min(-100, percentages.min() - 5), max(125, percentages.max() + 5))
-    axis.xaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
+    # Leave 10 percentage points beyond the most negative bar or the zero line.
+    axis.set_xlim(min(0, percentages.min()) - 10, max(125, percentages.max() + 5))
+    axis.xaxis.set_major_locator(MaxNLocator(nbins=8, steps=[1, 2, 2.5, 5, 10]))
     axis.axvline(0, color=PALETTE["spine"], linewidth=0.45, zorder=1)
     axis.axvline(100, color="#858585", linewidth=0.4, linestyle=(0, (3, 2)), zorder=1)
     components = [
@@ -463,6 +453,7 @@ def _draw_variance_panel(
 
 def heterosis_decomposition(
     summary_path: Path | str,
+    variance_path: Path | str,
     heterosis_paths: Mapping[str, Path | str],
     traits: Sequence[str],
     metric: HeterosisMetric,
@@ -485,10 +476,22 @@ def heterosis_decomposition(
         # Test sets with only paternal references have BFH but no BPH or MPH.
         if metric_summary.empty:
             return
+        variance = pd.read_table(variance_path)
+        percentages = (
+            variance[variance["metric"] == metric]
+            .set_index("trait")
+            .loc[list(traits), ["pct_var_A", "pct_var_D", "pct_twice_cov_AD"]]
+            .to_numpy()
+        )
         data_by_trait = {}
         for trait, path in trait_files.items():
-            data = pd.read_table(path)
-            data_by_trait[trait] = data[data["metric"] == metric]
+            # Every repeat has the same observations. Use each F1 once for density.
+            data = pd.read_table(
+                path, usecols=["FID", "IID", "metric", "obs", "obs_ref"]
+            )
+            data_by_trait[trait] = data[data["metric"] == metric].drop_duplicates(
+                ["FID", "IID"]
+            )
 
         y_positions = list(range(len(traits) - 1, -1, -1))
         labels = [TRAIT_SHORT_LABELS[trait] for trait in traits]
@@ -541,11 +544,11 @@ def heterosis_decomposition(
             _draw_prediction_panel(
                 panel_prediction, metric_summary, traits, y_positions
             )
-            _draw_variance_panel(panel_variance, data_by_trait, metric, y_positions)
+            _draw_variance_panel(panel_variance, percentages, metric, y_positions)
             _save_figure(figure, out)
 
     return {
-        "file_dep": [summary_file, *trait_files.values()],
+        "file_dep": [summary_file, Path(variance_path), *trait_files.values()],
         "targets": [Path(f"{out}.{fmt}") for fmt in FORMATS],
         "actions": [
             (create_folder, [out.parent]),
