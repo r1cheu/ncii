@@ -28,10 +28,10 @@ def extract(
 ) -> dict[str, Any]:
     """Extract markers for training or prediction, reusing an existing SNP list."""
     file_dep = [*genotype.bfile_path(bfile), markers]
-    keep = []
+    keep = ""
     if sample is not None:
         file_dep.append(sample)
-        keep = ["--keep", str(sample)]
+        keep = f" --keep {sample}"
 
     def _write_snps() -> None:
         if markers.suffix == ".bim":
@@ -53,19 +53,8 @@ def extract(
         "targets": targets,
         "actions": [
             *setup,
-            [
-                "plink2",
-                "--bfile",
-                str(bfile),
-                "--extract",
-                str(snps),
-                *keep,
-                "--make-bed",
-                "--threads",
-                str(threads),
-                "--out",
-                str(output_prefix),
-            ],
+            f"plink2 --bfile {bfile} --extract {snps}{keep} "
+            f"--make-bed --threads {threads} --out {output_prefix}",
         ],
         "clean": True,
     }

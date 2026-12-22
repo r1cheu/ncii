@@ -35,20 +35,7 @@ def grm(
         "targets": grm_path(out),
         "actions": [
             (create_folder, [out.parent]),
-            [
-                "gelex",
-                "grm",
-                "--mode",
-                "AD",
-                "--gm",
-                "NS",
-                "--bfile",
-                str(bfile),
-                "--out",
-                str(out),
-                "-t",
-                str(threads),
-            ],
+            f"gelex grm --mode AD --gm NS --bfile {bfile} --out {out} -t {threads}",
         ],
         "clean": True,
     }

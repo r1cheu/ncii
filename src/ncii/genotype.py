@@ -12,6 +12,17 @@ def bfile_path(prefix: Path | str) -> list[Path]:
     return [Path(f"{prefix}.{ext}") for ext in ("bed", "bim", "fam")]
 
 
+def _plink_input(
+    bfile: Path | str, sample: Path | str | None
+) -> tuple[str, list[Path]]:
+    cmd = f"plink2 --bfile {bfile}"
+    file_dep = bfile_path(bfile)
+    if sample is not None:
+        cmd += f" --keep {sample}"
+        file_dep.append(Path(sample))
+    return cmd, file_dep
+
+
 def filter_geno_count(
     bfile: Path | str,
     output_prefix: Path | str,
@@ -24,12 +35,7 @@ def filter_geno_count(
     tmp_prefix = Path(f"{out}.tmp")
     gcount_path = Path(f"{tmp_prefix}.gcount")
     snps_path = Path(f"{tmp_prefix}.snps")
-    file_dep = bfile_path(bfile)
-    keep_args: list[str] = []
-    if sample is not None:
-        sample_path = Path(sample)
-        file_dep.append(sample_path)
-        keep_args = ["--keep", str(sample_path)]
+    plink, file_dep = _plink_input(bfile, sample)
 
     def _filter_snps() -> None:
         with gcount_path.open() as src, snps_path.open("w") as dst:
@@ -52,32 +58,10 @@ def filter_geno_count(
         "targets": bfile_path(out),
         "actions": [
             (create_folder, [out.parent]),
-            [
-                "plink2",
-                "--bfile",
-                str(bfile),
-                *keep_args,
-                "--geno-counts",
-                "cols=homref,refalt1,homalt1",
-                "--threads",
-                str(threads),
-                "--out",
-                str(tmp_prefix),
-            ],
+            f"{plink} --geno-counts cols=homref,refalt1,homalt1 "
+            f"--threads {threads} --out {tmp_prefix}",
             _filter_snps,
-            [
-                "plink2",
-                "--bfile",
-                str(bfile),
-                *keep_args,
-                "--extract",
-                str(snps_path),
-                "--make-bed",
-                "--threads",
-                str(threads),
-                "--out",
-                str(out),
-            ],
+            f"{plink} --extract {snps_path} --make-bed --threads {threads} --out {out}",
             _cleanup,
         ],
         "clean": True,
@@ -94,12 +78,7 @@ def ld_prune(
     out = Path(output_prefix)
     step1 = Path(f"{out}.step1")
     step2 = Path(f"{out}.step2")
-    file_dep = bfile_path(bfile)
-    keep_args: list[str] = []
-    if sample is not None:
-        sample_path = Path(sample)
-        file_dep.append(sample_path)
-        keep_args = ["--keep", str(sample_path)]
+    plink, file_dep = _plink_input(bfile, sample)
 
     def _cleanup_steps() -> None:
         for prefix in (step1, step2):
@@ -111,49 +90,11 @@ def ld_prune(
         "targets": bfile_path(out),
         "actions": [
             (create_folder, [out.parent]),
-            [
-                "plink2",
-                "--bfile",
-                str(bfile),
-                *keep_args,
-                "--indep-pairwise",
-                "10kb",
-                "1",
-                "0.8",
-                "--threads",
-                str(threads),
-                "--out",
-                str(step1),
-            ],
-            [
-                "plink2",
-                "--bfile",
-                str(bfile),
-                *keep_args,
-                "--extract",
-                f"{step1}.prune.in",
-                "--indep-pairwise",
-                "50",
-                "1",
-                "0.8",
-                "--threads",
-                str(threads),
-                "--out",
-                str(step2),
-            ],
-            [
-                "plink2",
-                "--bfile",
-                str(bfile),
-                *keep_args,
-                "--extract",
-                f"{step2}.prune.in",
-                "--make-bed",
-                "--threads",
-                str(threads),
-                "--out",
-                str(out),
-            ],
+            f"{plink} --indep-pairwise 10kb 1 0.8 --threads {threads} --out {step1}",
+            f"{plink} --extract {step1}.prune.in --indep-pairwise 50 1 0.8 "
+            f"--threads {threads} --out {step2}",
+            f"{plink} --extract {step2}.prune.in --make-bed "
+            f"--threads {threads} --out {out}",
             _cleanup_steps,
         ],
         "clean": True,
@@ -181,18 +122,8 @@ def pca(
         "targets": [eigenvec, eigenval],
         "actions": [
             (create_folder, [out.parent]),
-            [
-                "plink2",
-                "--bfile",
-                str(bfile),
-                "--pca",
-                str(num_pc),
-                "scols=fid",
-                "--threads",
-                str(threads),
-                "--out",
-                str(out),
-            ],
+            f"plink2 --bfile {bfile} --pca {num_pc} scols=fid "
+            f"--threads {threads} --out {out}",
             _strip_header_hash,
         ],
         "clean": True,
@@ -257,30 +188,15 @@ def clump(
     assoc_paths = [Path(a) for a in assocs]
     out = Path(output_prefix)
     out_file = Path(f"{out}.clumps")
-    cmd = [
-        "plink2",
-        "--bfile",
-        str(bfile),
-        *(["--keep", str(sample)] if sample is not None else []),
-        "--clump",
-        ",".join(str(a) for a in assoc_paths),
-        "--clump-p-field",
-        f"P_{p_kind}",
-        "--clump-p1",
-        str(clump_p1),
-        "--clump-p2",
-        str(clump_p2),
-        "--clump-r2",
-        "0.2",
-        "--clump-kb",
-        "2000",
-        "--threads",
-        str(threads),
-        "--out",
-        str(out),
-    ]
+    plink, file_dep = _plink_input(bfile, sample)
+    assoc_files = ",".join(map(str, assoc_paths))
+    cmd = (
+        f"{plink} --clump {assoc_files} --clump-p-field P_{p_kind} "
+        f"--clump-p1 {clump_p1} --clump-p2 {clump_p2} "
+        f"--clump-r2 0.2 --clump-kb 2000 --threads {threads} --out {out}"
+    )
     return {
-        "file_dep": [*bfile_path(bfile), *assoc_paths, *([sample] if sample else [])],
+        "file_dep": [*file_dep, *assoc_paths],
         "uptodate": [
             config_changed(
                 {"p_kind": p_kind, "clump_p1": clump_p1, "clump_p2": clump_p2}
