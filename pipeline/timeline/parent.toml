@@ -1,22 +1,24 @@
 [resources]
 total_cores = 24
-threads = 6
+threads = 2
 
 # Run with pixi run timeline parent.
 [input]
 phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
 bfile = "data/pseudo_1127"
-gwas_dir = "data/v8223_pseudo_indica_train_tl"
+gwas_dir = "data/v8223_indica"
 sample_list = "data/TL_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
 
 [params]
-marker_mode = "qtl"  # qtl | genome (LD-pruned SNPs per trait)
+marker_mode = "qtl"      # qtl | genome (LD-pruned SNPs per trait)
 year_mode = "parent"
 min_geno_count = 10
-clump_p1 = 1e-05
-clump_p2 = 0.0001
+p_kind = "AD"            # A | D | AD (GWAS P-value column)
+clump_kind = "per-trait" # all | group (trait_groups) | per-trait
+clump_p1 = 1e-06
+clump_p2 = 1e-05
 het = false
-pca = 5                # Set to 0 to disable PCA.
+pca = 5                  # Set to 0 to disable PCA.
 
 [mcmc]
 iters = 50000

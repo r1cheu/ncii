@@ -4,16 +4,17 @@ from typing import Any
 
 import pandas as pd
 import statsmodels.formula.api as smf
-from doit import get_var
+from doit import create_after, get_var
 from scipy.stats import false_discovery_control
 
-from ncii import genotype, prep, qtl
+from ncii import clump, prep, qtl
 from ncii.workflow import start_run
 
 if get_var("config") is not None or get_var("sample_list") is not None:
     raise ValueError("Edit pipeline/timeline/config.toml directly before running")
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
+DOIT_CONFIG["default_tasks"] = ["plot"]
 ROOT_DIR = Path(__file__).resolve().parents[2]
 THREADS = CONFIG["resources"]["threads"]
 
@@ -23,7 +24,6 @@ BFILE = ROOT_DIR / INPUT["bfile"]
 SAMPLE_LIST = ROOT_DIR / INPUT["sample_list"]
 
 PARAMS = CONFIG["params"]
-MARKER_MODE = qtl.MarkerMode(PARAMS.get("marker_mode", "qtl"))
 YEAR_MODE = PARAMS["year_mode"]
 if YEAR_MODE not in {"parent", "f1"}:
     raise ValueError("year_mode must be 'parent' or 'f1'")
@@ -35,9 +35,17 @@ PREP_OPTIONS = prep.PrepOptions(
 )
 
 TRAITS: dict[str, int] = CONFIG["traits"]
-TRAIT_GROUPS = {
-    group: tuple(traits) for group, traits in CONFIG["trait_groups"].items()
+GROUP_BY_TRAIT = {
+    trait: group for group, traits in CONFIG["trait_groups"].items() for trait in traits
 }
+
+CLUMP_PLAN = clump.plan(
+    TRAITS,
+    GROUP_BY_TRAIT,
+    OUT_DIR,
+    marker_mode=qtl.MarkerMode(PARAMS.get("marker_mode", "qtl")),
+    kind=PARAMS.get("clump_kind", "all"),
+)
 
 IDS = ["FID", "IID"]
 if F1:
@@ -68,43 +76,61 @@ def _trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
-def task_prep() -> Iterator[dict[str, Any]]:
+def task_clump() -> Iterator[dict[str, Any]]:
+    if CLUMP_PLAN is not None:
+        yield from clump.tasks(
+            CLUMP_PLAN,
+            BFILE,
+            ROOT_DIR / INPUT["gwas_dir"],
+            sample=SAMPLE_LIST if F1 else None,
+            p_kind=PARAMS.get("p_kind", "AD"),
+            clump_p1=PARAMS["clump_p1"],
+            clump_p2=PARAMS["clump_p2"],
+            threads=THREADS,
+        )
+
+
+# Expose individual doit targets before the clumping results are available.
+@create_after(
+    executed="clump",
+    creates=[
+        "intersect_sample",
+        "remove_outlier",
+        "filter_geno_count",
+        "ld_prune",
+        "pca",
+        "het",
+        "extract_genome",
+        "predict_het",
+        "extract_qtl",
+        "filter_qtl",
+        "train",
+        "predict",
+        "regression",
+        "summary",
+    ],
+)
+def task_analysis() -> Iterator[dict[str, Any]]:
+    """Build models only for sets with at least one lead SNP."""
+    traits_to_fit, marker_sets = clump.resolve(CLUMP_PLAN, TRAITS)
     inputs = prep.PrepInputs(sample=SAMPLE_LIST, phenotype=PHENOTYPE, bfile=BFILE)
-    yield from prep.tasks(TRAITS, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
+    yield from prep.tasks(traits_to_fit, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
+    for markers, traits in marker_sets.items():
+        yield from qtl.tasks(
+            traits,
+            OUT_DIR,
+            BFILE,
+            PREP_OPTIONS,
+            clump=markers,
+            sample=SAMPLE_LIST,
+            mcmc=CONFIG["mcmc"],
+            threads=THREADS,
+        )
+    yield from _regression(traits_to_fit)
+    yield {"basename": "summary", **_summary(traits_to_fit)}
 
 
-def task_markers() -> Iterator[dict[str, Any]]:
-    clump = None
-    if MARKER_MODE == qtl.MarkerMode.QTL:
-        gwas = ROOT_DIR / INPUT["gwas_dir"]
-        prefix = OUT_DIR / "clump" / "all"
-        clump = prefix.with_suffix(".clumps")
-        yield {
-            "basename": "clump",
-            **genotype.clump(
-                bfile=BFILE,
-                assocs=[gwas / trait / "assoc.gwas.tsv" for trait in TRAITS],
-                output_prefix=prefix,
-                sample=SAMPLE_LIST if F1 else None,
-                clump_p1=PARAMS["clump_p1"],
-                clump_p2=PARAMS["clump_p2"],
-                threads=THREADS,
-            ),
-        }
-
-    yield from qtl.tasks(
-        TRAITS,
-        OUT_DIR,
-        BFILE,
-        PREP_OPTIONS,
-        clump=clump,
-        sample=SAMPLE_LIST,
-        mcmc=CONFIG["mcmc"],
-        threads=THREADS,
-    )
-
-
-def task_regression() -> Iterator[dict[str, Any]]:
+def _regression(traits: dict[str, int]) -> Iterator[dict[str, Any]]:
     required_columns = {
         f"{effect} ~ {rhs}": [effect, *predictors]
         for effect in ("A", "D")
@@ -124,13 +150,14 @@ def task_regression() -> Iterator[dict[str, Any]]:
                 target.with_suffix(".tsv"), sep="\t", index_label="term"
             )
 
-    for trait in TRAITS:
+    for trait in traits:
         trait_dir = _trait_dir(trait)
         targets = {
             formula: trait_dir / f"{formula.replace('*', '×')}.txt"
             for formula in required_columns
         }
         yield {
+            "basename": "regression",
             "name": trait,
             "file_dep": [trait_dir / "pred.tsv", PHENOTYPE],
             "actions": [(_run, [trait_dir, targets])],
@@ -141,23 +168,20 @@ def task_regression() -> Iterator[dict[str, Any]]:
         }
 
 
-def task_summary() -> dict[str, Any]:
+def _summary(traits: dict[str, int]) -> dict[str, Any]:
     tables = {
         (trait, effect): _trait_dir(trait) / f"{effect} ~ {SUMMARY_RHS}.tsv"
-        for trait in TRAITS
+        for trait in traits
         for effect in ("A", "D")
     }
     target = OUT_DIR / "summary.tsv"
 
     def _run() -> None:
         samples = pd.read_table(SAMPLE_LIST, usecols=IDS)
-        phenotypes = _read_hybrids(list(TRAITS))
+        phenotypes = _read_hybrids(list(traits))
         # Scale against all target hybrids, even those without breeding years.
         hybrids = phenotypes.merge(samples, on=IDS, validate="one_to_one")
-        pheno_sd = hybrids[list(TRAITS)].std()
-        groups = {
-            trait: group for group, traits in TRAIT_GROUPS.items() for trait in traits
-        }
+        pheno_sd = hybrids[list(traits)].std()
         rows = []
         for (trait, effect), path in tables.items():
             coefficients = pd.read_table(path, index_col="term")
@@ -166,7 +190,7 @@ def task_summary() -> dict[str, Any]:
                 rows.append(
                     {
                         "trait": trait,
-                        "group": groups[trait],
+                        "group": GROUP_BY_TRAIT[trait],
                         "effect": effect,
                         "term": label,
                         "beta": row["Coef."],
@@ -194,6 +218,7 @@ def task_plot() -> dict[str, Any]:
     summary = OUT_DIR / "summary.tsv"
     targets = [OUT_DIR / "scatter.svg", OUT_DIR / "scatter.png"]
     return {
+        "task_dep": ["summary"],
         "file_dep": [summary, Path(__file__).with_name("plot.py")],
         "actions": [(plot_scatter, [summary, targets])],
         "targets": targets,

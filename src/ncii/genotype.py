@@ -258,10 +258,13 @@ def clump(
     threads: int = 12,
     *,
     sample: Path | None = None,
+    p_kind: str = "AD",
     clump_p1: float = 1e-5,
     clump_p2: float = 1e-4,
 ) -> dict[str, Any]:
     """Build a doit task dict for LD clumping via plink2."""
+    if p_kind not in {"A", "D", "AD"}:
+        raise ValueError("p_kind must be 'A', 'D' or 'AD'")
     assoc_paths = [Path(a) for a in assocs]
     out = Path(output_prefix)
     out_file = Path(f"{out}.clumps")
@@ -273,7 +276,7 @@ def clump(
         "--clump",
         ",".join(str(a) for a in assoc_paths),
         "--clump-p-field",
-        "P_AD",
+        f"P_{p_kind}",
         "--clump-p1",
         str(clump_p1),
         "--clump-p2",
@@ -289,7 +292,11 @@ def clump(
     ]
     return {
         "file_dep": [*bfile_path(bfile), *assoc_paths, *([sample] if sample else [])],
-        "uptodate": [config_changed({"clump_p1": clump_p1, "clump_p2": clump_p2})],
+        "uptodate": [
+            config_changed(
+                {"p_kind": p_kind, "clump_p1": clump_p1, "clump_p2": clump_p2}
+            )
+        ],
         "targets": [out_file],
         "actions": [
             (create_folder, [out_file.parent]),

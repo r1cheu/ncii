@@ -10,12 +10,14 @@ gwas_dir = "data/v2839_indica_WA_TL"
 sample_list = "data/v2839_WA_indica.list"
 
 [params]
-marker_mode = "genome" # qtl | genome (LD-pruned SNPs per trait)
+marker_mode = "qtl" # qtl | genome (LD-pruned SNPs per trait)
 year_mode = "f1"
 min_geno_count = 10
+p_kind = "AD"       # A | D | AD (GWAS P-value column)
+clump_kind = "all"  # all | group (trait_groups) | per-trait
 clump_p1 = 1e-05
 clump_p2 = 0.0001
-het = true
+het = false
 pca = 5
 
 [mcmc]

@@ -84,17 +84,19 @@ def tasks(
     ridge: tuple[Path, float] | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Fit and score BayesC using shared QTLs or each trait's pruned markers."""
-    qtl_bfile = out_dir / "clump" / "qtl"
+    qtl_bfile = None
     if clump is not None:
+        qtl_bfile = clump.parent / "qtl"
         yield {
             "basename": "extract_qtl",
+            "name": clump.stem,
             **extract(bfile, clump, qtl_bfile, sample=sample, threads=threads),
         }
 
     for trait in traits:
         d = out_dir / trait
         # Het uses the training set's pruned markers even for a QTL model.
-        if clump is None or options.include_het:
+        if qtl_bfile is None or options.include_het:
             yield {
                 "basename": "extract_genome",
                 "name": trait,
@@ -113,7 +115,7 @@ def tasks(
                 **genotype.het(d / "genome", d / "pred", training_mean=d / "het.mean"),
             }
 
-        if clump is None:
+        if qtl_bfile is None:
             train_bfile = d / "pruned"
             pred_bfile = d / "genome"
         else:
@@ -124,7 +126,7 @@ def tasks(
                 "name": trait,
                 **extract(
                     d / "filtered",
-                    qtl_bfile.with_suffix(".snps"),
+                    pred_bfile.with_suffix(".snps"),
                     train_bfile,
                     threads=threads,
                 ),
