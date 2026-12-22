@@ -7,8 +7,6 @@ import pandas as pd
 __all__ = [
     "Estimate",
     "RemlSummary",
-    "read_samples",
-    "read_fam",
     "read_reml_summary",
     "read_grm_tril",
 ]
@@ -26,17 +24,6 @@ class RemlSummary:
     log_likelihood: float
     fixed_effects: pd.Series
     variances: dict[str, Estimate]
-
-
-def read_samples(path: Path | str) -> pd.DataFrame:
-    return pd.read_table(path, usecols=["FID", "IID"], dtype=str)
-
-
-def read_fam(path: Path | str) -> pd.DataFrame:
-    """Read sample IDs from the first two columns of a PLINK .fam file."""
-    return pd.read_csv(
-        path, sep=r"\s+", header=None, usecols=[0, 1], names=["FID", "IID"], dtype=str
-    )
 
 
 def read_reml_summary(path: Path | str) -> RemlSummary:

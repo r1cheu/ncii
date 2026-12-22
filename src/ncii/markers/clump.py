@@ -1,11 +1,25 @@
+"""Group traits for LD clumping and resolve the resulting lead markers."""
+
 from collections.abc import Iterable, Iterator, Mapping
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from ncii import genotype
-from ncii.qtl import MarkerMode
+import pandas as pd
 
-__all__ = ["plan", "tasks", "lead_file", "resolve"]
+from . import plink
+
+__all__ = ["MarkerMode", "per_trait", "plan", "tasks", "dominance_loci", "resolve"]
+
+
+class MarkerMode(StrEnum):
+    QTL = "qtl"
+    GENOME = "genome"
+
+
+def per_trait(traits: Iterable[str], out_dir: Path) -> dict[Path, list[str]]:
+    """Plan one independent set of lead SNPs for each trait."""
+    return {output_prefix(out_dir, trait): [trait] for trait in traits}
 
 
 def plan(
@@ -29,7 +43,7 @@ def plan(
             for trait in traits:
                 groups.setdefault(group_by_trait[trait], []).append(trait)
         case "per-trait":
-            groups = {trait: [trait] for trait in traits}
+            return per_trait(traits, out_dir)
         case _:
             raise ValueError("clump_kind must be 'all', 'group' or 'per-trait'")
     return {output_prefix(out_dir, name): members for name, members in groups.items()}
@@ -40,6 +54,10 @@ def output_prefix(out_dir: Path, name: str) -> Path:
     if name != "all":
         directory /= name
     return directory / name
+
+
+def association_file(gwas_dir: Path, trait: str) -> Path:
+    return gwas_dir / trait / "assoc.gwas.tsv"
 
 
 def tasks(
@@ -57,9 +75,9 @@ def tasks(
     for prefix, traits in prefixes.items():
         yield {
             "name": prefix.name,
-            **genotype.clump(
+            **plink.clump(
                 bfile=bfile,
-                assocs=[gwas_dir / trait / "assoc.gwas.tsv" for trait in traits],
+                assocs=[association_file(gwas_dir, trait) for trait in traits],
                 output_prefix=prefix,
                 sample=sample,
                 p_kind=p_kind,
@@ -70,14 +88,18 @@ def tasks(
         }
 
 
-def lead_file(prefix: Path) -> Path | None:
+def lead_files(
+    prefixes: Mapping[Path, list[str]],
+) -> Iterator[tuple[Path, list[str]]]:
     """PLINK exits successfully without a .clumps file when no SNP passes P1."""
-    markers = prefix.with_suffix(".clumps")
-    if not markers.exists() and "No significant --clump results" in (
-        prefix.with_suffix(".log").read_text()
-    ):
-        return None
-    return markers
+    for prefix, members in prefixes.items():
+        markers = prefix.with_suffix(".clumps")
+        if not markers.exists() and "No significant --clump results" in (
+            prefix.with_suffix(".log").read_text()
+        ):
+            print(f"No lead SNPs, skipping {', '.join(members)}")
+            continue
+        yield markers, members
 
 
 def resolve(
@@ -88,16 +110,23 @@ def resolve(
     if prefixes is None:
         return dict(traits), {None: list(traits)}
 
-    sets: dict[Path | None, list[str]] = {}
-    for prefix, members in prefixes.items():
-        markers = lead_file(prefix)
-        if markers is None:
-            print(f"No lead SNPs, skipping {', '.join(members)}")
-            continue
-        sets[markers] = members
-
+    sets: dict[Path | None, list[str]] = dict(lead_files(prefixes))
     active = {trait for members in sets.values() for trait in members}
     traits_to_fit = {t: col for t, col in traits.items() if t in active}
     if not traits_to_fit:
         raise ValueError("No lead SNPs for any trait at the configured clump_p1")
     return traits_to_fit, sets
+
+
+def dominance_loci(plan: Mapping[Path, list[str]], gwas_dir: Path) -> pd.DataFrame:
+    """Join each trait's clump leads to its dominance effects and p-values."""
+    tables = []
+    for markers, (trait,) in lead_files(plan):
+        ids = pd.read_table(markers, usecols=["ID"])["ID"]
+        assoc = pd.read_table(
+            association_file(gwas_dir, trait), usecols=["SNP", "BETA_D", "P_D"]
+        )
+        leads = assoc.set_index("SNP").loc[ids].reset_index()
+        leads.insert(0, "trait", trait)
+        tables.append(leads)
+    return pd.concat(tables, ignore_index=True)

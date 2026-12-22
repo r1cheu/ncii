@@ -7,7 +7,7 @@ import pandas as pd
 import statsmodels.formula.api as smf
 from scipy.stats import false_discovery_control
 
-from ncii.io import read_samples
+from ncii.samples import read_samples
 
 __all__ = ["summarize"]
 

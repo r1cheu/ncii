@@ -5,7 +5,7 @@ from typing import Any
 
 import plot
 
-from ncii import heterosis, prep, qtl
+from ncii import heterosis, prediction, prep
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -69,11 +69,11 @@ def task_cross_validation() -> Iterator[dict[str, Any]]:
             sample=directory / "train.tsv", phenotype=PHENOTYPE, bfile=BFILE
         )
         training = prep.tasks(TRAITS, directory, inputs, PREP_OPTIONS, threads=THREADS)
-        models = qtl.tasks(
+        models = prediction.tasks(
             TRAITS,
             directory,
             BFILE,
-            PREP_OPTIONS,
+            covariates=PREP_OPTIONS.covariates,
             clump=None,
             sample=directory / "score.tsv",
             mcmc=CONFIG["mcmc"],

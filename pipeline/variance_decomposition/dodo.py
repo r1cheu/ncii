@@ -6,7 +6,7 @@ import pandas as pd
 import plot
 from doit.tools import create_folder
 
-from ncii import gelex, prep
+from ncii import prep, variance
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -25,7 +25,7 @@ PREP_OPTIONS = prep.PrepOptions(
     num_pc=PARAMS["pca"],
     include_het=PARAMS["het"],
 )
-MODELS: tuple[gelex.Model, ...] = tuple(PARAMS["models"])
+MODELS: tuple[variance.Model, ...] = tuple(PARAMS["models"])
 
 TRAITS: dict[str, int] = CONFIG["traits"]
 TRAIT_GROUPS = {
@@ -38,7 +38,7 @@ def trait_dir(trait: str) -> Path:
 
 
 FITS = {
-    (trait, model): gelex.RemlFit(
+    (trait, model): variance.RemlFit(
         phenotype=trait_dir(trait) / "pheno.tsv",
         prefix=trait_dir(trait) / f"reml_{model}",
         grm=(trait_dir(trait) / "grm", model),
@@ -61,20 +61,20 @@ def task_grm() -> Iterator[dict[str, Any]]:
         d = trait_dir(trait)
         yield {
             "name": trait,
-            **gelex.grm(d / "pruned", d / "grm", threads=THREADS),
+            **variance.grm(d / "pruned", d / "grm", threads=THREADS),
         }
 
 
 def task_reml() -> Iterator[dict[str, Any]]:
     for (trait, model), fit in FITS.items():
-        yield {"name": f"{trait}_{model}", **fit.task()}
+        yield {"name": f"{trait}_{model}", **variance.reml_task(fit)}
 
 
 def task_profile_ci() -> Iterator[dict[str, Any]]:
     for (trait, model), fit in FITS.items():
         yield {
             "name": f"{trait}_{model}",
-            **fit.profile_task(trait, trait_dir(trait) / f"profile_{model}"),
+            **variance.profile_task(fit, trait, trait_dir(trait) / f"profile_{model}"),
         }
 
 

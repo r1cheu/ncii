@@ -1,5 +1,16 @@
-"""NCII quantitative genetics analysis utilities."""
+"""NCII quantitative genetics workflows and analyses."""
 
 __version__ = "0.1.0"
 
-__all__ = ["__version__"]
+__all__ = [
+    "__version__",
+    "heterosis",
+    "markers",
+    "prediction",
+    "prep",
+    "samples",
+    "traits",
+    "trends",
+    "variance",
+    "workflow",
+]

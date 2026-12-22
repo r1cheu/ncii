@@ -2,8 +2,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from ncii import clump, genotype, heterozygosity, qtl
+from ncii import markers
 from ncii.traits import group_by_trait
+from ncii.trends import heterozygosity
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -15,13 +16,7 @@ PHENOTYPE = ROOT_DIR / INPUT["phenotype"]
 SAMPLE_LIST = ROOT_DIR / INPUT["sample_list"]
 PARAMS = CONFIG["params"]
 GROUP_BY_TRAIT = group_by_trait(CONFIG["trait_groups"])
-PLAN = clump.plan(
-    GROUP_BY_TRAIT,
-    GROUP_BY_TRAIT,
-    OUT_DIR,
-    marker_mode=qtl.MarkerMode.QTL,
-    kind="per-trait",
-)
+PLAN = markers.per_trait(GROUP_BY_TRAIT, OUT_DIR)
 YEARS = OUT_DIR / "years.tsv"
 LOCI = OUT_DIR / "loci.tsv"
 RATES = OUT_DIR / "heterozygosity.tsv"
@@ -30,8 +25,7 @@ SUMMARY = OUT_DIR / "summary.tsv"
 
 def task_clump() -> Iterator[dict[str, Any]]:
     """Use one set of dominance GWAS leads across populations and years."""
-    assert PLAN is not None
-    yield from clump.tasks(
+    yield from markers.tasks(
         PLAN,
         BFILE,
         GWAS_DIR,
@@ -44,23 +38,21 @@ def task_clump() -> Iterator[dict[str, Any]]:
 
 
 def run_summary() -> None:
-    assert PLAN is not None
-    loci = heterozygosity.read_loci(PLAN, GWAS_DIR)
-    hybrids, years = heterozygosity.read_hybrids(SAMPLE_LIST, PHENOTYPE)
-    rates = heterozygosity.calculate_rates(hybrids, loci, BFILE, GROUP_BY_TRAIT)
-    summary = heterozygosity.summarize(rates, GROUP_BY_TRAIT)
-
+    loci = markers.dominance_loci(PLAN, GWAS_DIR)
+    results = heterozygosity.analyze(
+        loci, SAMPLE_LIST, PHENOTYPE, BFILE, GROUP_BY_TRAIT
+    )
     loci.to_csv(LOCI, sep="\t", index=False)
-    years.to_csv(YEARS, sep="\t", na_rep="NA", float_format="%.0f")
-    rates.to_csv(RATES, sep="\t", index=False)
-    summary.to_csv(SUMMARY, sep="\t", index=False)
+    results.years.to_csv(YEARS, sep="\t", na_rep="NA", float_format="%.0f")
+    results.rates.to_csv(RATES, sep="\t", index=False)
+    results.summary.to_csv(SUMMARY, sep="\t", index=False)
 
 
 def task_summary() -> dict[str, Any]:
     """Fit separate parental trends in percentage points per decade."""
     return {
         "task_dep": ["clump"],
-        "file_dep": [SAMPLE_LIST, PHENOTYPE, *genotype.bfile_path(BFILE)],
+        "file_dep": [SAMPLE_LIST, PHENOTYPE, *markers.bfile_path(BFILE)],
         "actions": [run_summary],
         "targets": [YEARS, LOCI, RATES, SUMMARY],
     }

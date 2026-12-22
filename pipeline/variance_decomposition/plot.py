@@ -16,8 +16,8 @@ from matplotlib.image import AxesImage
 from matplotlib.lines import Line2D
 
 from ncii import variance
-from ncii.gelex import Model, grm_path
 from ncii.traits import GROUP_TITLES, TRAITS
+from ncii.variance import Model, grm_path
 
 __all__ = ["variance_bar", "collinearity"]
 

@@ -1,6 +1,7 @@
 """F1 heterozygosity at dominance GWAS leads and trends by parental breeding year."""
 
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -9,31 +10,13 @@ import statsmodels.formula.api as smf
 from bed_reader import open_bed
 from scipy.stats import false_discovery_control
 
-from ncii import clump
-from ncii.pheno import hybrid_samples
+from ncii.samples import hybrid_samples
 
-__all__ = ["read_loci", "read_hybrids", "calculate_rates", "summarize"]
+__all__ = ["Results", "analyze"]
 
 IDS = ["FID", "IID"]
 # Each trend clusters on the focal parent and controls for the other parent's ID.
 PARENTS = {"maternal": ("Mother", "Father"), "paternal": ("Father", "Mother")}
-
-
-def read_loci(plan: Mapping[Path, list[str]], gwas_dir: Path) -> pd.DataFrame:
-    """Join each trait's clump leads to its dominance effects and p-values."""
-    tables = []
-    for prefix, (trait,) in plan.items():
-        markers = clump.lead_file(prefix)
-        if markers is None:
-            continue
-        ids = pd.read_table(markers, usecols=["ID"])["ID"]
-        assoc = pd.read_table(
-            gwas_dir / trait / "assoc.gwas.tsv", usecols=["SNP", "BETA_D", "P_D"]
-        )
-        leads = assoc.set_index("SNP").loc[ids].reset_index()
-        leads.insert(0, "trait", trait)
-        tables.append(leads)
-    return pd.concat(tables, ignore_index=True)
 
 
 def read_hybrids(
@@ -137,3 +120,23 @@ def summarize(rates: pd.DataFrame, group_by_trait: Mapping[str, str]) -> pd.Data
         false_discovery_control, method="bh"
     )
     return summary
+
+
+@dataclass(frozen=True)
+class Results:
+    years: pd.DataFrame
+    rates: pd.DataFrame
+    summary: pd.DataFrame
+
+
+def analyze(
+    loci: pd.DataFrame,
+    sample_list: Path,
+    phenotype: Path,
+    bfile: Path,
+    group_by_trait: Mapping[str, str],
+) -> Results:
+    """Estimate parental trends at positive and negative dominance leads per trait."""
+    hybrids, years = read_hybrids(sample_list, phenotype)
+    rates = calculate_rates(hybrids, loci, bfile, group_by_trait)
+    return Results(years, rates, summarize(rates, group_by_trait))

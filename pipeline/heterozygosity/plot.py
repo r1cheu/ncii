@@ -6,7 +6,7 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 
 from ncii.traits import TRAITS
-from ncii.trend_plot import legend_handles, plot_estimates
+from ncii.trends.plot import legend_handles, plot_estimates
 
 __all__ = ["plot_trends"]
 

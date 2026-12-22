@@ -3,7 +3,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ncii import genotype, pheno
+from doit.tools import create_folder
+
+from . import genotype, phenotype
 
 __all__ = ["PrepInputs", "PrepOptions", "phenotype_tasks", "tasks"]
 
@@ -36,30 +38,39 @@ def phenotype_tasks(
     inputs: PrepInputs,
 ) -> Iterator[dict[str, Any]]:
     """Intersect samples and filter phenotype outliers separately for each trait."""
-    root = Path(out_dir)
+    fam = Path(f"{inputs.bfile}.fam")
     for trait, col in traits.items():
-        d = root / trait
+        d = Path(out_dir) / trait
+        raw = d / "sample.raw.tsv"
+        sample = d / "sample.tsv"
+        observed = d / "pheno.tsv"
         yield {
             "basename": "intersect_sample",
             "name": trait,
-            **pheno.intersect_sample(
-                inputs.sample,
-                inputs.phenotype,
-                inputs.bfile,
-                d / "sample.raw.tsv",
-                col=col,
-            ),
+            "file_dep": [inputs.sample, inputs.phenotype, fam],
+            "targets": [raw],
+            "actions": [
+                (create_folder, [d]),
+                (
+                    phenotype.intersect_sample,
+                    [inputs.sample, inputs.phenotype, fam, col, raw],
+                ),
+            ],
+            "clean": True,
         }
         yield {
             "basename": "remove_outlier",
             "name": trait,
-            **pheno.remove_outlier(
-                inputs.phenotype,
-                col,
-                d / "pheno.tsv",
-                sample=d / "sample.raw.tsv",
-                sample_output=d / "sample.tsv",
-            ),
+            "file_dep": [inputs.phenotype, raw],
+            "targets": [observed, sample],
+            "actions": [
+                (create_folder, [d]),
+                (
+                    phenotype.remove_outlier,
+                    [inputs.phenotype, col, raw, observed, sample],
+                ),
+            ],
+            "clean": True,
         }
 
 

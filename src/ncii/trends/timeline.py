@@ -1,20 +1,14 @@
 """Regress predicted additive and dominance effects on breeding years."""
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import statsmodels.formula.api as smf
 from scipy.stats import false_discovery_control
 
-__all__ = [
-    "EFFECTS",
-    "summary_rhs",
-    "formulas",
-    "read_years",
-    "fit_regressions",
-    "summarize",
-]
+__all__ = ["tasks"]
 
 IDS = ["FID", "IID"]
 EFFECTS = ("A", "D")
@@ -51,10 +45,6 @@ def read_hybrids(phenotype: Path, columns: Iterable[str], *, f1: bool) -> pd.Dat
         return pd.read_table(phenotype, usecols=[*IDS, *columns])
     data = pd.read_table(phenotype, usecols=[*IDS, "Type", *columns])
     return data.query("Type == 'Hybrid'")
-
-
-def read_years(phenotype: Path, *, f1: bool) -> pd.DataFrame:
-    return read_hybrids(phenotype, F1_YEARS if f1 else PARENT_YEARS, f1=f1)
 
 
 def fit_regressions(
@@ -113,3 +103,53 @@ def summarize(
         lambda p: false_discovery_control(p.to_numpy(dtype=float), method="bh")
     )
     return summary
+
+
+def tasks(
+    traits: Iterable[str],
+    out_dir: Path,
+    phenotype: Path,
+    sample_list: Path,
+    group_by_trait: Mapping[str, str],
+    *,
+    f1: bool,
+) -> Iterator[dict[str, Any]]:
+    """Schedule all regressions and summarize the main effects from their reports."""
+    required_columns = formulas(f1=f1)
+    years = read_hybrids(phenotype, F1_YEARS if f1 else PARENT_YEARS, f1=f1)
+    rhs = summary_rhs(f1=f1)
+    tables = {}
+    for trait in traits:
+        directory = out_dir / trait
+        predictions = directory / "pred.tsv"
+        reports = {
+            formula: directory / f"{formula.replace('*', '×')}.txt"
+            for formula in required_columns
+        }
+        for effect in EFFECTS:
+            tables[trait, effect] = reports[f"{effect} ~ {rhs}"].with_suffix(".tsv")
+        yield {
+            "basename": "regression",
+            "name": trait,
+            "file_dep": [predictions, phenotype],
+            "actions": [
+                (fit_regressions, [predictions, years, required_columns, reports])
+            ],
+            "targets": [
+                *reports.values(),
+                *(path.with_suffix(".tsv") for path in reports.values()),
+            ],
+        }
+
+    target = out_dir / "summary.tsv"
+
+    def run() -> None:
+        summary = summarize(tables, phenotype, sample_list, group_by_trait, f1=f1)
+        summary.to_csv(target, sep="\t", index=False)
+
+    yield {
+        "basename": "summary",
+        "file_dep": [phenotype, sample_list, *tables.values()],
+        "actions": [run],
+        "targets": [target],
+    }

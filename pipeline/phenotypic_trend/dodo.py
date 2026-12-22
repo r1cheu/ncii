@@ -2,8 +2,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from ncii import pheno, phenotypic_trend, prep
+from ncii import prep
+from ncii.samples import hybrid_samples
 from ncii.traits import group_by_trait
+from ncii.trends import phenotypic
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -23,7 +25,7 @@ def task_hybrid_samples() -> dict[str, Any]:
     """Select F1s before computing any trait-specific outlier thresholds."""
 
     def select_hybrids() -> None:
-        samples = pheno.hybrid_samples(SAMPLE_LIST, INPUTS.phenotype)
+        samples = hybrid_samples(SAMPLE_LIST, INPUTS.phenotype)
         samples[["FID", "IID"]].to_csv(INPUTS.sample, sep="\t", index=False)
 
     return {
@@ -41,7 +43,7 @@ def task_summary() -> dict[str, Any]:
     observations = {trait: OUT_DIR / trait / "pheno.tsv" for trait in TRAITS}
 
     def run() -> None:
-        summary = phenotypic_trend.summarize(
+        summary = phenotypic.summarize(
             INPUTS.sample, INPUTS.phenotype, observations, GROUP_BY_TRAIT
         )
         summary.to_csv(SUMMARY, sep="\t", index=False)

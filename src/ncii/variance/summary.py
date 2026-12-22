@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import false_discovery_control
 
-from ncii.io import read_grm_tril, read_reml_summary
+from .formats import read_grm_tril, read_reml_summary
 
 __all__ = ["variance_table", "median_kernel_cosine", "median_vc_correlation"]
 

@@ -1,26 +1,16 @@
-from collections.abc import Sequence
+"""Genotype filtering, LD pruning and covariate generation."""
+
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from bed_reader import open_bed
-from doit.tools import config_changed, create_folder
+from doit.tools import create_folder
 
-__all__ = ["bfile_path", "filter_geno_count", "ld_prune", "pca", "het", "clump"]
+from ncii.markers.plink import bfile_path, plink_input
 
-
-def bfile_path(prefix: Path | str) -> list[Path]:
-    return [Path(f"{prefix}.{ext}") for ext in ("bed", "bim", "fam")]
-
-
-def plink_input(bfile: Path | str, sample: Path | str | None) -> tuple[str, list[Path]]:
-    cmd = f"plink2 --bfile {bfile}"
-    file_dep = bfile_path(bfile)
-    if sample is not None:
-        cmd += f" --keep {sample}"
-        file_dep.append(Path(sample))
-    return cmd, file_dep
+__all__ = ["filter_geno_count", "ld_prune", "pca", "het"]
 
 
 def filter_geno_count(
@@ -136,76 +126,37 @@ def het(bfile: Path | str, output_prefix: Path | str) -> dict[str, Any]:
     out_file = Path(f"{output_prefix}.het")
     mean_file = Path(f"{output_prefix}.mean")
 
-    def run() -> None:
-        chunk_size = 10_000
-        with open_bed(bed_path) as bed:
-            n_samples = bed.iid_count
-            n_variants = bed.sid_count
-            het_count = np.zeros(n_samples, dtype=np.int64)
-            obs_count = np.zeros(n_samples, dtype=np.int64)
-            for start in range(0, n_variants, chunk_size):
-                end = min(start + chunk_size, n_variants)
-                geno = bed.read(np.s_[:, start:end], dtype="int8")
-                het_count += np.count_nonzero(geno == 1, axis=1)
-                obs_count += np.count_nonzero(geno >= 0, axis=1)
-            het_rate = np.divide(
-                het_count,
-                obs_count,
-                out=np.full(n_samples, np.nan, dtype=np.float64),
-                where=obs_count > 0,
-            )
-            het_mean = het_rate.mean()
-            mean_file.write_text(f"{het_mean}\n")
-            het_rate -= het_mean
-            df = pd.DataFrame({"FID": bed.fid, "IID": bed.iid, "het": het_rate})
-        df.to_csv(out_file, sep="\t", index=False)
-
     return {
         "file_dep": bfile_path(bfile),
         "targets": [out_file, mean_file],
         "actions": [
             (create_folder, [out_file.parent]),
-            run,
+            (write_heterozygosity, [bed_path, out_file, mean_file]),
         ],
         "clean": True,
     }
 
 
-def clump(
-    bfile: Path | str,
-    assocs: Sequence[Path | str],
-    output_prefix: Path | str,
-    threads: int = 12,
-    *,
-    sample: Path | None = None,
-    p_kind: str = "AD",
-    clump_p1: float = 1e-5,
-    clump_p2: float = 1e-4,
-) -> dict[str, Any]:
-    """Build a doit task dict for LD clumping via plink2."""
-    if p_kind not in {"A", "D", "AD"}:
-        raise ValueError("p_kind must be 'A', 'D' or 'AD'")
-    assoc_paths = [Path(a) for a in assocs]
-    out = Path(output_prefix)
-    out_file = Path(f"{out}.clumps")
-    plink, file_dep = plink_input(bfile, sample)
-    assoc_files = ",".join(map(str, assoc_paths))
-    cmd = (
-        f"{plink} --clump {assoc_files} --clump-p-field P_{p_kind} "
-        f"--clump-p1 {clump_p1} --clump-p2 {clump_p2} "
-        f"--clump-r2 0.2 --clump-kb 2000 --threads {threads} --out {out}"
-    )
-    return {
-        "file_dep": [*file_dep, *assoc_paths],
-        "uptodate": [
-            config_changed(
-                {"p_kind": p_kind, "clump_p1": clump_p1, "clump_p2": clump_p2}
-            )
-        ],
-        "targets": [out_file],
-        "actions": [
-            (create_folder, [out_file.parent]),
-            cmd,
-        ],
-        "clean": True,
-    }
+def write_heterozygosity(bed_path: Path, out_file: Path, mean_file: Path) -> None:
+    chunk_size = 10_000
+    with open_bed(bed_path) as bed:
+        n_samples = bed.iid_count
+        n_variants = bed.sid_count
+        het_count = np.zeros(n_samples, dtype=np.int64)
+        obs_count = np.zeros(n_samples, dtype=np.int64)
+        for start in range(0, n_variants, chunk_size):
+            end = min(start + chunk_size, n_variants)
+            geno = bed.read(np.s_[:, start:end], dtype="int8")
+            het_count += np.count_nonzero(geno == 1, axis=1)
+            obs_count += np.count_nonzero(geno >= 0, axis=1)
+        het_rate = np.divide(
+            het_count,
+            obs_count,
+            out=np.full(n_samples, np.nan, dtype=np.float64),
+            where=obs_count > 0,
+        )
+        het_mean = het_rate.mean()
+        mean_file.write_text(f"{het_mean}\n")
+        het_rate -= het_mean
+        df = pd.DataFrame({"FID": bed.fid, "IID": bed.iid, "het": het_rate})
+    df.to_csv(out_file, sep="\t", index=False)

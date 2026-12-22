@@ -4,8 +4,9 @@ from typing import Any
 
 from doit import create_after, get_var
 
-from ncii import clump, prep, qtl, timeline
+from ncii import markers, prediction, prep
 from ncii.traits import group_by_trait
+from ncii.trends import timeline
 from ncii.workflow import start_run
 
 if get_var("config") is not None or get_var("sample_list") is not None:
@@ -34,18 +35,18 @@ PREP_OPTIONS = prep.PrepOptions(
 TRAITS: dict[str, int] = CONFIG["traits"]
 GROUP_BY_TRAIT = group_by_trait(CONFIG["trait_groups"])
 
-CLUMP_PLAN = clump.plan(
+CLUMP_PLAN = markers.plan(
     TRAITS,
     GROUP_BY_TRAIT,
     OUT_DIR,
-    marker_mode=qtl.MarkerMode(PARAMS.get("marker_mode", "qtl")),
+    marker_mode=markers.MarkerMode(PARAMS.get("marker_mode", "qtl")),
     kind=PARAMS.get("clump_kind", "all"),
 )
 
 
 def task_clump() -> Iterator[dict[str, Any]]:
     if CLUMP_PLAN is not None:
-        yield from clump.tasks(
+        yield from markers.tasks(
             CLUMP_PLAN,
             BFILE,
             ROOT_DIR / INPUT["gwas_dir"],
@@ -77,71 +78,23 @@ def task_clump() -> Iterator[dict[str, Any]]:
 )
 def task_analysis() -> Iterator[dict[str, Any]]:
     """Build models only for sets with at least one lead SNP."""
-    traits_to_fit, marker_sets = clump.resolve(CLUMP_PLAN, TRAITS)
+    traits_to_fit, marker_sets = markers.resolve(CLUMP_PLAN, TRAITS)
     inputs = prep.PrepInputs(sample=SAMPLE_LIST, phenotype=PHENOTYPE, bfile=BFILE)
     yield from prep.tasks(traits_to_fit, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
-    for markers, traits in marker_sets.items():
-        yield from qtl.tasks(
+    for leads, traits in marker_sets.items():
+        yield from prediction.tasks(
             traits,
             OUT_DIR,
             BFILE,
-            PREP_OPTIONS,
-            clump=markers,
+            covariates=PREP_OPTIONS.covariates,
+            clump=leads,
             sample=SAMPLE_LIST,
             mcmc=CONFIG["mcmc"],
             threads=THREADS,
         )
-    yield from regression_tasks(traits_to_fit)
-    yield {"basename": "summary", **summary_task(traits_to_fit)}
-
-
-def regression_tasks(traits: dict[str, int]) -> Iterator[dict[str, Any]]:
-    required_columns = timeline.formulas(f1=F1)
-    years = timeline.read_years(PHENOTYPE, f1=F1)
-    for trait in traits:
-        trait_dir = OUT_DIR / trait
-        predictions = trait_dir / "pred.tsv"
-        targets = {
-            formula: trait_dir / f"{formula.replace('*', '×')}.txt"
-            for formula in required_columns
-        }
-        yield {
-            "basename": "regression",
-            "name": trait,
-            "file_dep": [predictions, PHENOTYPE],
-            "actions": [
-                (
-                    timeline.fit_regressions,
-                    [predictions, years, required_columns, targets],
-                )
-            ],
-            "targets": [
-                *targets.values(),
-                *(path.with_suffix(".tsv") for path in targets.values()),
-            ],
-        }
-
-
-def summary_task(traits: dict[str, int]) -> dict[str, Any]:
-    rhs = timeline.summary_rhs(f1=F1)
-    tables = {
-        (trait, effect): OUT_DIR / trait / f"{effect} ~ {rhs}.tsv"
-        for trait in traits
-        for effect in timeline.EFFECTS
-    }
-    target = OUT_DIR / "summary.tsv"
-
-    def run() -> None:
-        summary = timeline.summarize(
-            tables, PHENOTYPE, SAMPLE_LIST, GROUP_BY_TRAIT, f1=F1
-        )
-        summary.to_csv(target, sep="\t", index=False)
-
-    return {
-        "file_dep": [PHENOTYPE, SAMPLE_LIST, *tables.values()],
-        "actions": [run],
-        "targets": [target],
-    }
+    yield from timeline.tasks(
+        traits_to_fit, OUT_DIR, PHENOTYPE, SAMPLE_LIST, GROUP_BY_TRAIT, f1=F1
+    )
 
 
 def task_plot() -> dict[str, Any]:

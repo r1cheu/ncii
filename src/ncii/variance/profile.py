@@ -1,13 +1,15 @@
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
+import pandas as pd
 from scipy.optimize import brentq
 from scipy.stats import chi2
 
-from ncii.io import Estimate
+from .formats import Estimate, RemlSummary
 
-__all__ = ["ProfilePoint", "ProfileCI", "compute_profile_ci"]
+__all__ = ["ProfilePoint", "ProfileCI", "compute_profile_ci", "profile_tables"]
 
 DELTA_LOGL_95 = float(chi2.ppf(0.95, df=1) / 2.0)  # 1.920729410347062
 BRENTQ_XTOL = 1e-4
@@ -101,3 +103,42 @@ def compute_profile_ci(
         pval=pval,
         points=points,
     )
+
+
+def profile_tables(
+    trait: str,
+    summary: RemlSummary,
+    evaluate: Callable[[str, float], float],
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Profile all non-residual components against the same unconstrained fit."""
+    ci_rows: list[dict[str, float | str]] = []
+    point_rows: list[dict[str, float | str]] = []
+    for component, est in summary.variances.items():
+        if component == "Residual":
+            continue
+
+        eval_logl = partial(evaluate, component)
+        ci = compute_profile_ci(eval_logl, summary.log_likelihood, est)
+        ci_rows.append(
+            {
+                "trait": trait,
+                "component": component,
+                "estimate": est.value,
+                "ci_low": ci.low,
+                "ci_high": ci.high,
+                "lrt": ci.lrt,
+                "pval": ci.pval,
+            }
+        )
+        for pt in ci.points:
+            point_rows.append(
+                {
+                    "trait": trait,
+                    "component": component,
+                    "value": pt.value,
+                    "logl": pt.logl,
+                }
+            )
+
+    points = pd.DataFrame(point_rows, columns=["trait", "component", "value", "logl"])
+    return pd.DataFrame(ci_rows), points
