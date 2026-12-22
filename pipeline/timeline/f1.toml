@@ -17,7 +17,6 @@ p_kind = "AD"       # A | D | AD (GWAS P-value column)
 clump_kind = "all"  # all | group (trait_groups) | per-trait
 clump_p1 = 1e-05
 clump_p2 = 0.0001
-het = false
 pca = 5
 
 [mcmc]

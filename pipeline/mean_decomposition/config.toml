@@ -15,7 +15,6 @@ repeats = 5
 seed = 42              # Seed for the sequence of maternal splits.
 random_pve = 0.1       # Prior variance fraction for ridge when enabled.
 min_geno_count = 10
-het = true
 pca = 5                # Set to 0 to disable PCA.
 low_better_traits = []
 

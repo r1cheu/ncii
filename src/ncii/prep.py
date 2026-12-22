@@ -17,7 +17,7 @@ class PrepInputs:
 class PrepOptions:
     min_geno_count: int = 10
     num_pc: int | None = 5
-    include_het: bool = True
+    include_het: bool = False
 
     def covariates(self, directory: Path) -> tuple[Path, ...]:
         paths = []

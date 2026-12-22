@@ -30,7 +30,6 @@ FOLD_LIST = OUT_DIR / "folds.tsv"
 PREP_OPTIONS = prep.PrepOptions(
     min_geno_count=PARAMS["min_geno_count"],
     num_pc=PARAMS["pca"],
-    include_het=PARAMS["het"],
 )
 LOW_BETTER_TRAITS = set(PARAMS["low_better_traits"])
 

@@ -31,7 +31,6 @@ F1 = YEAR_MODE == "f1"
 PREP_OPTIONS = prep.PrepOptions(
     min_geno_count=PARAMS["min_geno_count"],
     num_pc=PARAMS["pca"],
-    include_het=PARAMS["het"],
 )
 
 TRAITS: dict[str, int] = CONFIG["traits"]
@@ -99,9 +98,7 @@ def task_clump() -> Iterator[dict[str, Any]]:
         "filter_geno_count",
         "ld_prune",
         "pca",
-        "het",
         "extract_genome",
-        "predict_het",
         "extract_qtl",
         "filter_qtl",
         "train",
