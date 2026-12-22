@@ -18,6 +18,7 @@ from scipy.stats import false_discovery_control
 
 from ncii.gelex import Model, grm_path
 from ncii.io import read_grm_tril, read_reml_summary
+from ncii.traits import GROUP_TITLES, TRAITS
 
 BAR_HEIGHT = 0.56
 FORMATS = ("svg", "png")
@@ -37,30 +38,6 @@ STEEL_DIV = LinearSegmentedColormap.from_list(
     "steel_div",
     ["#B83A2D", "#E38B78", "#F7D6CE", "#FFFFFF", "#D2E2F2", "#6B9BC7", "#2B5C8F"],
 )
-
-TRAIT_LABELS: dict[str, str] = {
-    "YieldPerPlant": "Yield per plant",
-    "FullGrainNumber": "Full grain number",
-    "FullGrainNumberPerPanicle": "Full grains / panicle",
-    "TotalGrainNumber": "Total grain number",
-    "TotalGrainNumberPerPanicle": "Total grains / panicle",
-    "SeedSettingRate": "Seed setting rate",
-    "PanicleNumber": "Panicle number",
-    "PlantHeight": "Plant height",
-    "PanicleLength": "Panicle length",
-    "PanicleNeckLength": "Panicle neck length",
-    "FlagLeafLength": "Flag leaf length",
-    "FlagLeafWidth": "Flag leaf width",
-    "StrawWeight": "Straw weight",
-    "GrainToStrawRatio": "Grain-to-straw ratio",
-    "GrainShape": "Grain shape",
-    "HeadingDate": "Heading date",
-}
-
-GROUP_TITLES: dict[str, str] = {
-    "yield": "Yield-Related Traits",
-    "morph": "Morphological Traits",
-}
 
 
 @dataclass(frozen=True)
@@ -192,7 +169,7 @@ def _load_variance_table(
 
         row: dict[str, float | str] = {
             "trait": trait,
-            "label": TRAIT_LABELS[trait],
+            "label": TRAITS[trait].label,
             "ridge": ridge_est.ratio * 100.0 if ridge_est is not None else 0.0,
         }
         h2 = 0.0
@@ -304,7 +281,9 @@ def _draw_stacked_panel(
     ax.set_xticks([0, 25, 50, 75, 100])
     ax.spines["bottom"].set_bounds(0, 100)
     ax.set_yticks(y_pos)
-    ax.set_yticklabels(table["label"].tolist(), fontsize=9.0, color="#1A1A1A")
+    ax.set_yticklabels(
+        table["label"].tolist(), fontsize=7, color="black", fontfamily="Arial"
+    )
     ax.set_ylim(-0.6, n - 0.4)
     ax.set_xlabel(
         "Proportion of phenotypic variance (%)",

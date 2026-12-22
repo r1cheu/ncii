@@ -12,9 +12,11 @@ from matplotlib.path import Path as Segment
 from matplotlib.text import Text
 from matplotlib.transforms import Affine2D, Bbox
 
+from ncii.traits import GROUP_TITLES, TRAITS
+
 GROUPS = {
-    "yield": ("Yield-related traits", "#C95000", "o"),
-    "morph": ("Morphological traits", "#0072B2", "D"),
+    "yield": (GROUP_TITLES["yield"], "#C95000", "o"),
+    "morph": (GROUP_TITLES["morph"], "#0072B2", "D"),
 }
 
 # Each point represents two separate, two-sided OLS tests.
@@ -27,25 +29,6 @@ FILLS: dict[tuple[bool, bool], tuple[Fill, str]] = {
     (False, False): ("none", "Neither"),
 }
 
-LABELS = {
-    "KiloGrainWeight": "KGW",
-    "YieldPerPlant": "YD",
-    "FullGrainNumber": "FGN",
-    "FullGrainNumberPerPanicle": "FGNP",
-    "TotalGrainNumber": "TGN",
-    "TotalGrainNumberPerPanicle": "TGNP",
-    "SeedSettingRate": "SSR",
-    "PanicleNumber": "PN",
-    "PlantHeight": "PH",
-    "PanicleLength": "PL",
-    "PanicleNeckLength": "PNL",
-    "FlagLeafLength": "FLL",
-    "FlagLeafWidth": "FLW",
-    "StrawWeight": "SW",
-    "GrainToStrawRatio": "GSR",
-    "GrainShape": "GS",
-    "HeadingDate": "HD",
-}
 
 # Optional (dx, dy) in points, keyed by (panel, trait abbreviation).
 LABEL_OFFSETS: dict[tuple[str, str], tuple[float, float]] = {}
@@ -79,7 +62,7 @@ def _place_labels(
         for center, extent in zip(centers, extents, strict=True)
         for arm in ((extent[0], 0), (0, extent[1]))
     ]
-    names = [LABELS[trait] for trait, _ in points.index]
+    names = [TRAITS[trait].abbreviation for trait, _ in points.index]
     fixed = [LABEL_OFFSETS.get((term, name)) for name in names]
     labels: list[Bbox] = []
     leaders: list[Segment] = []

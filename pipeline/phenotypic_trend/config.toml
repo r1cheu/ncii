@@ -1,0 +1,52 @@
+[resources]
+total_cores = 4
+threads = 1
+
+# Run one population at a time with pixi run phenotypic-trend.
+# Only the .fam file is used from the PLINK dataset.
+[input]
+phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
+bfile = "data/pseudo_1127"
+sample_list = "data/WA_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
+
+# Zero-based column indices after IID, as in timeline/parent.toml.
+# Trait order determines the rows in the summary and figure.
+[traits]
+YieldPerPlant = 11
+FullGrainNumber = 18
+FullGrainNumberPerPanicle = 15
+TotalGrainNumber = 16
+TotalGrainNumberPerPanicle = 14
+SeedSettingRate = 13
+PanicleNumber = 6
+PlantHeight = 0
+PanicleLength = 2
+PanicleNeckLength = 3
+FlagLeafLength = 4
+FlagLeafWidth = 5
+StrawWeight = 9
+GrainToStrawRatio = 10
+GrainShape = 19
+HeadingDate = 25
+
+[trait_groups]
+yield = [
+    "YieldPerPlant",
+    "FullGrainNumber",
+    "FullGrainNumberPerPanicle",
+    "TotalGrainNumber",
+    "TotalGrainNumberPerPanicle",
+    "SeedSettingRate",
+    "PanicleNumber",
+]
+morph = [
+    "PlantHeight",
+    "PanicleLength",
+    "PanicleNeckLength",
+    "FlagLeafLength",
+    "FlagLeafWidth",
+    "StrawWeight",
+    "GrainToStrawRatio",
+    "GrainShape",
+    "HeadingDate",
+]

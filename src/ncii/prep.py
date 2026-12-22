@@ -28,15 +28,12 @@ class PrepOptions:
         return tuple(paths)
 
 
-def tasks(
+def phenotype_tasks(
     traits: Mapping[str, int],
     out_dir: Path | str,
     inputs: PrepInputs,
-    options: PrepOptions,
-    *,
-    threads: int = 6,
 ) -> Iterator[dict[str, Any]]:
-    """Yield shared per-trait sample, phenotype, and genotype preprocessing tasks."""
+    """Intersect samples and filter phenotype outliers separately for each trait."""
     root = Path(out_dir)
     for trait, col in traits.items():
         d = root / trait
@@ -62,6 +59,20 @@ def tasks(
                 sample_output=d / "sample.tsv",
             ),
         }
+
+
+def tasks(
+    traits: Mapping[str, int],
+    out_dir: Path | str,
+    inputs: PrepInputs,
+    options: PrepOptions,
+    *,
+    threads: int = 6,
+) -> Iterator[dict[str, Any]]:
+    """Yield shared per-trait sample, phenotype, and genotype preprocessing tasks."""
+    yield from phenotype_tasks(traits, out_dir, inputs)
+    for trait in traits:
+        d = Path(out_dir) / trait
         yield {
             "basename": "filter_geno_count",
             "name": trait,

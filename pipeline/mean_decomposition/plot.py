@@ -17,6 +17,7 @@ from matplotlib.transforms import ScaledTranslation
 from scipy.stats import gaussian_kde
 
 from ncii.heterosis import GeneticComponent, HeterosisMetric
+from ncii.traits import GROUP_TITLES, TRAITS
 
 FORMATS: tuple[str, ...] = ("pdf", "svg", "png")
 _PLOT_LOCK = threading.Lock()
@@ -34,29 +35,6 @@ PALETTE: dict[str, str] = {
     "spine": "#333333",
 }
 
-TRAIT_SHORT_LABELS: dict[str, str] = {
-    "YieldPerPlant": "Yield per plant (YD)",
-    "FullGrainNumber": "Full grain no. (FGN)",
-    "FullGrainNumberPerPanicle": "Full grain / panicle (FGNP)",
-    "TotalGrainNumber": "Total grain no. (TGN)",
-    "TotalGrainNumberPerPanicle": "Total grain / panicle (TGNP)",
-    "SeedSettingRate": "Seed setting rate (SSR)",
-    "PanicleNumber": "Panicle no. (PN)",
-    "PlantHeight": "Plant height (PH)",
-    "PanicleLength": "Panicle length (PL)",
-    "PanicleNeckLength": "Panicle neck length (PNL)",
-    "FlagLeafLength": "Flag leaf length (FLL)",
-    "FlagLeafWidth": "Flag leaf width (FLW)",
-    "StrawWeight": "Straw weight (SW)",
-    "GrainToStrawRatio": "Grain-to-straw ratio (GSR)",
-    "GrainShape": "Grain shape (GS)",
-    "HeadingDate": "Heading date (HD)",
-}
-
-GROUP_TITLES: dict[str, str] = {
-    "yield": "Yield-related traits",
-    "morph": "Morphological traits",
-}
 
 METRIC_LABELS: dict[HeterosisMetric, str] = {
     HeterosisMetric.BPH: "BPH",
@@ -494,8 +472,8 @@ def heterosis_decomposition(
             )
 
         y_positions = list(range(len(traits) - 1, -1, -1))
-        labels = [TRAIT_SHORT_LABELS[trait] for trait in traits]
-        abbreviations = [label.rsplit("(", 1)[1].removesuffix(")") for label in labels]
+        labels = [TRAITS[trait].label for trait in traits]
+        abbreviations = [TRAITS[trait].abbreviation for trait in traits]
         # Dimensions in points, laid out for a 183 mm double-column figure.
         width = 183 / 25.4 * 72
         panel_height = 20 * len(traits)
@@ -508,7 +486,7 @@ def heterosis_decomposition(
             figure.subplots_adjust(
                 wspace=0.16,
                 hspace=53 / panel_height,
-                left=79 / width,
+                left=91 / width,
                 right=1 - 8 / width,
                 top=1 - 26 / height,
                 bottom=27 / height,
