@@ -3,11 +3,9 @@ from itertools import chain
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
 import plot
 
 from ncii import heterosis, prep, qtl
-from ncii.io import read_samples
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -43,35 +41,16 @@ HETEROSIS_PATHS = {trait: OUT_DIR / trait / "heterosis.tsv" for trait in TRAITS}
 def task_folds() -> dict[str, Any]:
     fam_path = BFILE.with_suffix(".fam")
 
-    def _run() -> None:
-        samples = read_samples(SAMPLE_LIST)
-        hybrids = heterosis.maternal_folds(
-            samples,
+    def write_folds() -> None:
+        heterosis.write_folds(
+            SAMPLE_LIST,
+            fam_path,
+            FOLD_LIST,
+            FOLDS,
             n_folds=PARAMS["folds"],
             repeats=PARAMS["repeats"],
             seed=PARAMS["seed"],
         )
-        hybrids.to_csv(FOLD_LIST, sep="\t", index=False)
-        # Some mothers have genotypes but no phenotype or sample-list entry.
-        genotyped = pd.read_csv(
-            fam_path,
-            sep=r"\s+",
-            header=None,
-            usecols=[0, 1],
-            names=["FID", "IID"],
-            dtype=str,
-        )
-        splits = hybrids.groupby(["repeat", "fold"])
-        for split, directory in FOLDS.items():
-            test = splits.get_group(split)
-            directory.mkdir(parents=True, exist_ok=True)
-            held_out = set(test["IID"]) | set(test["Mother"])
-            train = samples[~samples["IID"].isin(held_out)]
-            train.to_csv(directory / "train.tsv", sep="\t", index=False)
-
-            # Score the held-out F1 and both references under the same model.
-            score = genotyped[genotyped["IID"].isin(held_out | set(test["Father"]))]
-            score.to_csv(directory / "score.tsv", sep="\t", index=False)
 
     return {
         "file_dep": [SAMPLE_LIST, fam_path],
@@ -79,7 +58,7 @@ def task_folds() -> dict[str, Any]:
             FOLD_LIST,
             *[d / name for d in FOLDS.values() for name in ("train.tsv", "score.tsv")],
         ],
-        "actions": [_run],
+        "actions": [write_folds],
         "clean": True,
     }
 

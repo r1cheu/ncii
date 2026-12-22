@@ -14,15 +14,16 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
 from matplotlib.image import AxesImage
 from matplotlib.lines import Line2D
-from scipy.stats import false_discovery_control
 
+from ncii import variance
 from ncii.gelex import Model, grm_path
-from ncii.io import read_grm_tril, read_reml_summary
 from ncii.traits import GROUP_TITLES, TRAITS
+
+__all__ = ["variance_bar", "collinearity"]
 
 BAR_HEIGHT = 0.56
 FORMATS = ("svg", "png")
-_PLOT_LOCK = threading.Lock()
+PLOT_LOCK = threading.Lock()
 
 PALETTE = {
     "A": "#3B6EA5",
@@ -60,19 +61,19 @@ class ModelSpec:
     left_margin: float
 
 
-_COMP_A = ComponentSpec(
+COMP_A = ComponentSpec(
     "A", "grm.A", "Additive (A)", PALETTE["A"], 100.0, (0, 25, 50, 75, 100)
 )
-_COMP_D = ComponentSpec(
+COMP_D = ComponentSpec(
     "D", "grm.D", "Dominance (D)", PALETTE["D"], 25.0, (0, 5, 10, 15, 20, 25)
 )
-_COMP_AA = ComponentSpec(
+COMP_AA = ComponentSpec(
     "AA", "AA", "Epistasis (A×A)", PALETTE["AA"], 35.0, (0, 10, 20, 30)
 )
-_COMP_AD = ComponentSpec(
+COMP_AD = ComponentSpec(
     "AD", "AD", "Epistasis (A×D)", PALETTE["AD"], 25.0, (0, 5, 10, 15, 20, 25)
 )
-_COMP_DD = ComponentSpec(
+COMP_DD = ComponentSpec(
     "DD", "DD", "Epistasis (D×D)", PALETTE["DD"], 25.0, (0, 5, 10, 15, 20, 25)
 )
 
@@ -80,7 +81,7 @@ MODEL_SPECS: dict[Model, ModelSpec] = {
     "A+D": ModelSpec(
         tag="A+D",
         h2_formula="A + D",
-        components=(_COMP_A, _COMP_D),
+        components=(COMP_A, COMP_D),
         collinearity_terms=(
             ("grm.A", "A"),
             ("grm.D", "D"),
@@ -93,7 +94,7 @@ MODEL_SPECS: dict[Model, ModelSpec] = {
     "AA": ModelSpec(
         tag="A+D+AA",
         h2_formula="A + D + A×A",
-        components=(_COMP_A, _COMP_D, _COMP_AA),
+        components=(COMP_A, COMP_D, COMP_AA),
         collinearity_terms=(
             ("grm.A", "A"),
             ("grm.D", "D"),
@@ -107,7 +108,7 @@ MODEL_SPECS: dict[Model, ModelSpec] = {
     "Full": ModelSpec(
         tag="A+D+AA+AD+DD",
         h2_formula="A + D + Epistasis",
-        components=(_COMP_A, _COMP_D, _COMP_AA, _COMP_AD, _COMP_DD),
+        components=(COMP_A, COMP_D, COMP_AA, COMP_AD, COMP_DD),
         collinearity_terms=(
             ("grm.A", "A"),
             ("grm.D", "D"),
@@ -123,12 +124,12 @@ MODEL_SPECS: dict[Model, ModelSpec] = {
 }
 
 
-def _configure_mpl() -> None:
+def configure_mpl() -> None:
     plt.switch_backend("Agg")
     plt.rcParams["font.family"] = "DejaVu Sans"
 
 
-def _style_bar_axis(ax: Axes) -> None:
+def style_bar_axis(ax: Axes) -> None:
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
     ax.spines["left"].set_color("#A0A8B0")
@@ -140,7 +141,7 @@ def _style_bar_axis(ax: Axes) -> None:
     ax.set_axisbelow(True)
 
 
-def _save_figure(fig: Figure, out_prefix: Path, dpi: int = 200) -> None:
+def save_figure(fig: Figure, out_prefix: Path, dpi: int = 200) -> None:
     for fmt in FORMATS:
         path = Path(f"{out_prefix}.{fmt}")
         if fmt == "png":
@@ -150,58 +151,7 @@ def _save_figure(fig: Figure, out_prefix: Path, dpi: int = 200) -> None:
     plt.close(fig)
 
 
-def _load_variance_table(
-    profile_summary: Path,
-    reml_summaries: Mapping[str, Path],
-    traits: Sequence[str],
-    spec: ModelSpec,
-) -> tuple[pd.DataFrame, int, bool]:
-    ci_df = pd.read_table(profile_summary)
-    rows: list[dict[str, float | str]] = []
-    has_ridge = False
-
-    for trait, summary_path in reml_summaries.items():
-        summary = read_reml_summary(summary_path)
-        total_var = sum(est.value for est in summary.variances.values())
-        trait_ci = ci_df[ci_df["trait"] == trait].set_index("component")
-        ridge_est = summary.variances.get("ridge")
-        has_ridge = has_ridge or (ridge_est is not None)
-
-        row: dict[str, float | str] = {
-            "trait": trait,
-            "label": TRAITS[trait].label,
-            "ridge": ridge_est.ratio * 100.0 if ridge_est is not None else 0.0,
-        }
-        h2 = 0.0
-        for comp in spec.components:
-            pct = summary.variances[comp.term].ratio * 100.0
-            ci_lo = float(trait_ci.loc[comp.term, "ci_low"]) / total_var * 100.0
-            ci_hi = float(trait_ci.loc[comp.term, "ci_high"]) / total_var * 100.0
-            row[comp.key] = pct
-            row[f"{comp.key}_lo"] = ci_lo
-            row[f"{comp.key}_hi"] = ci_hi
-            row[f"{comp.key}_p"] = float(trait_ci.loc[comp.term, "pval"])
-            h2 += pct
-        row["H2"] = h2
-        rows.append(row)
-
-    table = pd.DataFrame(rows)
-    n_tested = len(table)
-    for comp in spec.components:
-        qvals = false_discovery_control(
-            table[f"{comp.key}_p"].to_numpy(dtype=float), method="bh"
-        )
-        table[f"{comp.key}_star"] = ["*" if q < 0.05 else "" for q in qvals]
-
-    filtered = (
-        table[table["trait"].isin(traits)]
-        .sort_values("H2", ascending=False)
-        .reset_index(drop=True)
-    )
-    return filtered, n_tested, has_ridge
-
-
-def _draw_stacked_panel(
+def draw_stacked_panel(
     ax: Axes,
     table: pd.DataFrame,
     y_pos: np.ndarray,
@@ -210,7 +160,7 @@ def _draw_stacked_panel(
     has_ridge: bool,
 ) -> None:
     n = len(table)
-    _style_bar_axis(ax)
+    style_bar_axis(ax)
     ax.barh(
         y_pos,
         np.full(n, 100.0),
@@ -282,7 +232,10 @@ def _draw_stacked_panel(
     ax.spines["bottom"].set_bounds(0, 100)
     ax.set_yticks(y_pos)
     ax.set_yticklabels(
-        table["label"].tolist(), fontsize=7, color="black", fontfamily="Arial"
+        [TRAITS[trait].label for trait in table["trait"]],
+        fontsize=7,
+        color="black",
+        fontfamily="Arial",
     )
     ax.set_ylim(-0.6, n - 0.4)
     ax.set_xlabel(
@@ -299,7 +252,7 @@ def _draw_stacked_panel(
     )
 
 
-def _draw_component_panels(
+def draw_component_panels(
     axes: Sequence[Axes],
     table: pd.DataFrame,
     y_pos: np.ndarray,
@@ -313,11 +266,11 @@ def _draw_component_panels(
     non_add_ticks = list(range(0, int(non_add_xmax) + 1, step))
 
     for ax, comp in zip(axes, spec.components, strict=True):
-        _style_bar_axis(ax)
+        style_bar_axis(ax)
         vals = table[comp.key].to_numpy(dtype=float)
         lo = table[f"{comp.key}_lo"].to_numpy(dtype=float)
         hi = table[f"{comp.key}_hi"].to_numpy(dtype=float)
-        stars = table[f"{comp.key}_star"].tolist()
+        stars = ["*" if q < 0.05 else "" for q in table[f"{comp.key}_q"]]
 
         if comp.key == "A":
             xmax = max(comp.default_xmax, float(np.ceil((hi.max() + 5.0) / 5.0) * 5.0))
@@ -377,16 +330,21 @@ def variance_bar(
     spec = MODEL_SPECS[model]
     group_title = GROUP_TITLES[group]
 
-    def _run() -> None:
-        table, n_tested, has_ridge = _load_variance_table(
-            summary_path, reml_map, traits, spec
+    def run() -> None:
+        components = {comp.key: comp.term for comp in spec.components}
+        table, has_ridge = variance.variance_table(summary_path, reml_map, components)
+        n_tested = len(table)
+        table = (
+            table[table["trait"].isin(traits)]
+            .sort_values("H2", ascending=False)
+            .reset_index(drop=True)
         )
         n = len(table)
         k = len(spec.components)
         y_pos = np.arange(n)[::-1]
 
-        with _PLOT_LOCK:
-            _configure_mpl()
+        with PLOT_LOCK:
+            configure_mpl()
             fig_h = 0.40 * n + 1.68
             fig, axes = plt.subplots(
                 1,
@@ -395,8 +353,8 @@ def variance_bar(
                 gridspec_kw={"width_ratios": [2.05, *([1.0] * k)], "wspace": 0.12},
             )
 
-            _draw_stacked_panel(axes[0], table, y_pos, spec, has_ridge=has_ridge)
-            _draw_component_panels(list(axes[1:]), table, y_pos, spec)
+            draw_stacked_panel(axes[0], table, y_pos, spec, has_ridge=has_ridge)
+            draw_component_panels(list(axes[1:]), table, y_pos, spec)
 
             fig.suptitle(
                 f"{group_title} ({spec.tag})",
@@ -473,81 +431,20 @@ def variance_bar(
                 )
             )
 
-            _save_figure(fig, out)
+            save_figure(fig, out)
 
     return {
         "file_dep": [summary_path, *reml_map.values()],
         "targets": [Path(f"{out}.{fmt}") for fmt in FORMATS],
         "actions": [
             (create_folder, [out.parent]),
-            _run,
+            run,
         ],
         "clean": True,
     }
 
 
-def _kernel_cosine(grm_prefix: Path) -> pd.DataFrame:
-    a, n = read_grm_tril(f"{grm_prefix}.A")
-    d, _ = read_grm_tril(f"{grm_prefix}.D")
-
-    idx = np.arange(n, dtype=np.int64)
-    diag = (idx + 1) * (idx + 2) // 2 - 1
-    weights = np.full(len(a), 2.0, dtype=np.float64)
-    weights[diag] = 1.0
-    identity = np.zeros(len(a), dtype=np.float64)
-    identity[diag] = 1.0
-
-    kernels = {
-        "A": a,
-        "D": d,
-        "A×A": a * a,
-        "A×D": a * d,
-        "D×D": d * d,
-        "Residual (I)": identity,
-    }
-    names = list(kernels)
-    norms = {k: float(np.sqrt(np.sum(weights * v * v))) for k, v in kernels.items()}
-
-    mat = np.zeros((len(names), len(names)), dtype=float)
-    for i, left in enumerate(names):
-        for j, right in enumerate(names):
-            dot = float(np.sum(weights * kernels[left] * kernels[right]))
-            mat[i, j] = dot / (norms[left] * norms[right])
-    return pd.DataFrame(mat, index=names, columns=names)
-
-
-def _median_kernel_cosine(grm_prefixes: Sequence[Path]) -> pd.DataFrame:
-    mats = [_kernel_cosine(prefix) for prefix in grm_prefixes]
-    stacked = np.stack([m.to_numpy(dtype=float) for m in mats], axis=0)
-    return pd.DataFrame(
-        np.nanmedian(stacked, axis=0), index=mats[0].index, columns=mats[0].columns
-    )
-
-
-def _median_vc_correlation(
-    vc_cor_paths: Sequence[Path], spec: ModelSpec
-) -> pd.DataFrame:
-    tables = [
-        pd.read_table(path, index_col=0, na_values=["-"]) for path in vc_cor_paths
-    ]
-    present = set().union(*(t.index for t in tables))
-    active = [
-        (term, label) for term, label in spec.collinearity_terms if term in present
-    ]
-    raw_terms = [term for term, _ in active]
-    labels = [label for _, label in active]
-
-    stacked = np.stack(
-        [
-            t.reindex(index=raw_terms, columns=raw_terms).to_numpy(dtype=float)
-            for t in tables
-        ],
-        axis=0,
-    )
-    return pd.DataFrame(np.nanmedian(stacked, axis=0), index=labels, columns=labels)
-
-
-def _draw_lower_heatmap(
+def draw_lower_heatmap(
     ax: Axes,
     matrix: pd.DataFrame,
     title: str,
@@ -617,20 +514,20 @@ def collinearity(
 
     vc_cor_paths = [p.with_suffix(".vc.cor") for p in summaries]
 
-    def _run() -> None:
-        cosine = _median_kernel_cosine(grms)
-        vc_cor = _median_vc_correlation(vc_cor_paths, spec)
+    def run() -> None:
+        cosine = variance.median_kernel_cosine(grms)
+        vc_cor = variance.median_vc_correlation(vc_cor_paths, spec.collinearity_terms)
         n_traits = len(summaries)
 
-        with _PLOT_LOCK:
-            _configure_mpl()
+        with PLOT_LOCK:
+            configure_mpl()
             fig, (ax_left, ax_right) = plt.subplots(
                 1, 2, figsize=(11.0, 5.2), gridspec_kw={"wspace": 0.24}
             )
-            img = _draw_lower_heatmap(
+            img = draw_lower_heatmap(
                 ax_left, cosine, "Kernel Cosine Similarity (median)", signed=False
             )
-            _draw_lower_heatmap(
+            draw_lower_heatmap(
                 ax_right, vc_cor, "REML Estimate Correlation (median)", signed=True
             )
 
@@ -658,7 +555,7 @@ def collinearity(
                 color="#444444",
             )
             fig.subplots_adjust(left=0.11, right=0.96, top=0.86, bottom=0.23)
-            _save_figure(fig, out)
+            save_figure(fig, out)
 
     file_dep = [p for prefix in grms for p in grm_path(prefix)] + vc_cor_paths
     return {
@@ -666,7 +563,7 @@ def collinearity(
         "targets": [Path(f"{out}.{fmt}") for fmt in FORMATS],
         "actions": [
             (create_folder, [out.parent]),
-            _run,
+            run,
         ],
         "clean": True,
     }

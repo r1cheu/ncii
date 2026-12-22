@@ -2,12 +2,10 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import pandas as pd
-import statsmodels.formula.api as smf
 from doit import create_after, get_var
-from scipy.stats import false_discovery_control
 
-from ncii import clump, prep, qtl
+from ncii import clump, prep, qtl, timeline
+from ncii.traits import group_by_trait
 from ncii.workflow import start_run
 
 if get_var("config") is not None or get_var("sample_list") is not None:
@@ -34,9 +32,7 @@ PREP_OPTIONS = prep.PrepOptions(
 )
 
 TRAITS: dict[str, int] = CONFIG["traits"]
-GROUP_BY_TRAIT = {
-    trait: group for group, traits in CONFIG["trait_groups"].items() for trait in traits
-}
+GROUP_BY_TRAIT = group_by_trait(CONFIG["trait_groups"])
 
 CLUMP_PLAN = clump.plan(
     TRAITS,
@@ -45,34 +41,6 @@ CLUMP_PLAN = clump.plan(
     marker_mode=qtl.MarkerMode(PARAMS.get("marker_mode", "qtl")),
     kind=PARAMS.get("clump_kind", "all"),
 )
-
-IDS = ["FID", "IID"]
-if F1:
-    TERMS = {"center(breeding_year)": "f1"}
-    SUMMARY_RHS = "center(breeding_year)"
-    MODELS = {SUMMARY_RHS: ["breeding_year"]}
-else:
-    maternal = "maternal_breeding_year"
-    paternal = "paternal_breeding_year"
-    TERMS = {f"center({maternal})": "maternal", f"center({paternal})": "paternal"}
-    SUMMARY_RHS = " + ".join(TERMS)
-    MODELS = {
-        f"center({maternal})": [maternal],
-        f"center({paternal})": [paternal],
-        SUMMARY_RHS: [maternal, paternal],
-        " * ".join(TERMS): [maternal, paternal],
-    }
-
-
-def _read_hybrids(columns: list[str]) -> pd.DataFrame:
-    if F1:
-        return pd.read_table(PHENOTYPE, usecols=[*IDS, *columns])
-    data = pd.read_table(PHENOTYPE, usecols=[*IDS, "Type", *columns])
-    return data.query("Type == 'Hybrid'")
-
-
-def _trait_dir(trait: str) -> Path:
-    return OUT_DIR / trait
 
 
 def task_clump() -> Iterator[dict[str, Any]]:
@@ -123,32 +91,16 @@ def task_analysis() -> Iterator[dict[str, Any]]:
             mcmc=CONFIG["mcmc"],
             threads=THREADS,
         )
-    yield from _regression(traits_to_fit)
-    yield {"basename": "summary", **_summary(traits_to_fit)}
+    yield from regression_tasks(traits_to_fit)
+    yield {"basename": "summary", **summary_task(traits_to_fit)}
 
 
-def _regression(traits: dict[str, int]) -> Iterator[dict[str, Any]]:
-    required_columns = {
-        f"{effect} ~ {rhs}": [effect, *predictors]
-        for effect in ("A", "D")
-        for rhs, predictors in MODELS.items()
-    }
-    breeding_time = _read_hybrids(MODELS[SUMMARY_RHS])
-
-    def _run(trait_dir: Path, targets: dict[str, Path]) -> None:
-        pred = pd.read_table(trait_dir / "pred.tsv")
-        dataset = pred.merge(breeding_time, on=IDS, validate="one_to_one")
-
-        for formula, target in targets.items():
-            data = dataset.dropna(subset=required_columns[formula])
-            result = smf.ols(formula, data=data).fit()
-            target.write_text(result.summary().as_text())
-            result.summary2().tables[1].to_csv(
-                target.with_suffix(".tsv"), sep="\t", index_label="term"
-            )
-
+def regression_tasks(traits: dict[str, int]) -> Iterator[dict[str, Any]]:
+    required_columns = timeline.formulas(f1=F1)
+    years = timeline.read_years(PHENOTYPE, f1=F1)
     for trait in traits:
-        trait_dir = _trait_dir(trait)
+        trait_dir = OUT_DIR / trait
+        predictions = trait_dir / "pred.tsv"
         targets = {
             formula: trait_dir / f"{formula.replace('*', '×')}.txt"
             for formula in required_columns
@@ -156,8 +108,13 @@ def _regression(traits: dict[str, int]) -> Iterator[dict[str, Any]]:
         yield {
             "basename": "regression",
             "name": trait,
-            "file_dep": [trait_dir / "pred.tsv", PHENOTYPE],
-            "actions": [(_run, [trait_dir, targets])],
+            "file_dep": [predictions, PHENOTYPE],
+            "actions": [
+                (
+                    timeline.fit_regressions,
+                    [predictions, years, required_columns, targets],
+                )
+            ],
             "targets": [
                 *targets.values(),
                 *(path.with_suffix(".tsv") for path in targets.values()),
@@ -165,46 +122,24 @@ def _regression(traits: dict[str, int]) -> Iterator[dict[str, Any]]:
         }
 
 
-def _summary(traits: dict[str, int]) -> dict[str, Any]:
+def summary_task(traits: dict[str, int]) -> dict[str, Any]:
+    rhs = timeline.summary_rhs(f1=F1)
     tables = {
-        (trait, effect): _trait_dir(trait) / f"{effect} ~ {SUMMARY_RHS}.tsv"
+        (trait, effect): OUT_DIR / trait / f"{effect} ~ {rhs}.tsv"
         for trait in traits
-        for effect in ("A", "D")
+        for effect in timeline.EFFECTS
     }
     target = OUT_DIR / "summary.tsv"
 
-    def _run() -> None:
-        samples = pd.read_table(SAMPLE_LIST, usecols=IDS)
-        phenotypes = _read_hybrids(list(traits))
-        # Scale against all target hybrids, even those without breeding years.
-        hybrids = phenotypes.merge(samples, on=IDS, validate="one_to_one")
-        pheno_sd = hybrids[list(traits)].std()
-        rows = []
-        for (trait, effect), path in tables.items():
-            coefficients = pd.read_table(path, index_col="term")
-            for term, label in TERMS.items():
-                row = coefficients.loc[term]
-                rows.append(
-                    {
-                        "trait": trait,
-                        "group": GROUP_BY_TRAIT[trait],
-                        "effect": effect,
-                        "term": label,
-                        "beta": row["Coef."],
-                        "se": row["Std.Err."],
-                        "pvalue": row["P>|t|"],
-                        "pheno_sd": pheno_sd[trait],
-                    }
-                )
-        summary = pd.DataFrame(rows)
-        summary["p_adj"] = summary.groupby(["term", "effect"])["pvalue"].transform(
-            lambda p: false_discovery_control(p.to_numpy(dtype=float), method="bh")
+    def run() -> None:
+        summary = timeline.summarize(
+            tables, PHENOTYPE, SAMPLE_LIST, GROUP_BY_TRAIT, f1=F1
         )
         summary.to_csv(target, sep="\t", index=False)
 
     return {
         "file_dep": [PHENOTYPE, SAMPLE_LIST, *tables.values()],
-        "actions": [_run],
+        "actions": [run],
         "targets": [target],
     }
 

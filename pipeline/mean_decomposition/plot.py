@@ -14,13 +14,19 @@ from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 from matplotlib.transforms import ScaledTranslation
-from scipy.stats import gaussian_kde
 
-from ncii.heterosis import GeneticComponent, HeterosisMetric
+from ncii.heterosis import (
+    GeneticComponent,
+    HeterosisMetric,
+    density_curve,
+    observed_percentages,
+)
 from ncii.traits import GROUP_TITLES, TRAITS
 
+__all__ = ["heterosis_decomposition"]
+
 FORMATS: tuple[str, ...] = ("pdf", "svg", "png")
-_PLOT_LOCK = threading.Lock()
+PLOT_LOCK = threading.Lock()
 
 PALETTE: dict[str, str] = {
     "additive": "#2878B5",
@@ -42,10 +48,10 @@ METRIC_LABELS: dict[HeterosisMetric, str] = {
     HeterosisMetric.BFH: "BFH (paternal)",
 }
 
-_PANEL_A_BOUNDS: tuple[float, float] = (-80.0, 180.0)
+PANEL_A_BOUNDS: tuple[float, float] = (-80.0, 180.0)
 
 
-def _configure_mpl() -> None:
+def configure_mpl() -> None:
     plt.switch_backend("Agg")
     plt.rcParams.update(
         {
@@ -68,7 +74,7 @@ def _configure_mpl() -> None:
     )
 
 
-def _save_figure(figure: Figure, out_prefix: Path, dpi: int = 600) -> None:
+def save_figure(figure: Figure, out_prefix: Path, dpi: int = 600) -> None:
     for fmt in FORMATS:
         path = Path(f"{out_prefix}.{fmt}")
         if fmt == "png":
@@ -78,7 +84,7 @@ def _save_figure(figure: Figure, out_prefix: Path, dpi: int = 600) -> None:
     plt.close(figure)
 
 
-def _format_panel_axis(
+def format_panel_axis(
     axis: Axes,
     letter: str,
     title: str,
@@ -117,34 +123,30 @@ def _format_panel_axis(
     axis.set_axisbelow(True)
 
 
-def _draw_distribution_panel(
+def draw_distribution_panel(
     axis: Axes,
-    data_by_trait: Mapping[str, pd.DataFrame],
+    relative_by_trait: Mapping[str, np.ndarray],
     metric: HeterosisMetric,
     y_positions: list[int],
 ) -> None:
-    relative_by_trait: dict[str, np.ndarray] = {}
     q025_values: list[float] = []
     q975_values: list[float] = []
 
-    for trait, df in data_by_trait.items():
-        sub = df[df["obs_ref"] != 0.0]
-        rel_pct = (sub["obs"] / sub["obs_ref"] * 100.0).to_numpy(dtype=np.float64)
-        relative_by_trait[trait] = rel_pct
+    for rel_pct in relative_by_trait.values():
         if len(rel_pct) >= 2:
             low, high = np.percentile(rel_pct, [2.5, 97.5])
-            if low >= _PANEL_A_BOUNDS[0]:
+            if low >= PANEL_A_BOUNDS[0]:
                 q025_values.append(float(low))
-            if high <= _PANEL_A_BOUNDS[1]:
+            if high <= PANEL_A_BOUNDS[1]:
                 q975_values.append(float(high))
 
     raw_min = min(q025_values, default=-40.0)
     raw_max = max(q975_values, default=100.0)
     x_min = max(
-        _PANEL_A_BOUNDS[0], float(np.floor((min(raw_min, -10.0) - 6.0) / 10.0) * 10.0)
+        PANEL_A_BOUNDS[0], float(np.floor((min(raw_min, -10.0) - 6.0) / 10.0) * 10.0)
     )
     x_max = min(
-        _PANEL_A_BOUNDS[1], float(np.ceil((max(raw_max, 20.0) + 6.0) / 10.0) * 10.0)
+        PANEL_A_BOUNDS[1], float(np.ceil((max(raw_max, 20.0) + 6.0) / 10.0) * 10.0)
     )
 
     density_height = 0.60
@@ -156,50 +158,26 @@ def _draw_distribution_panel(
             continue
 
         y_base = y_center - 0.25
-        (
-            percentile_1,
-            quantile_025,
-            quantile_10,
-            quantile_25,
-            median,
-            quantile_75,
-            quantile_90,
-            quantile_975,
-            percentile_99,
-        ) = np.percentile(rel_pct, [1, 2.5, 10, 25, 50, 75, 90, 97.5, 99])
-
-        percentile_2, percentile_98 = np.percentile(rel_pct, [2, 98])
-        kde_low = max(float(percentile_2), x_min - 20.0)
-        kde_high = min(float(percentile_98), x_max + 20.0)
-        trimmed = rel_pct[(rel_pct >= kde_low) & (rel_pct <= kde_high)]
-
-        if len(trimmed) >= 5 and float(np.std(trimmed)) > 0.0:
-            x_grid = np.linspace(
-                max(x_min, min(float(percentile_1), float(quantile_025) - 4.0)),
-                min(x_max, max(float(percentile_99), float(quantile_975) + 4.0)),
-                300,
+        q025, q10, q25, median, q75, q90, q975 = np.percentile(
+            rel_pct, [2.5, 10, 25, 50, 75, 90, 97.5]
+        )
+        curve = density_curve(rel_pct, x_min, x_max)
+        if curve is not None:
+            x_grid, density = curve
+            axis.fill_between(
+                x_grid,
+                y_base,
+                y_base + density * density_height,
+                color=PALETTE["density"],
+                alpha=0.84,
+                linewidth=0,
+                zorder=2,
             )
-            density = gaussian_kde(trimmed, bw_method="scott")(x_grid)
-            max_density = float(density.max())
-            if max_density > 0.0:
-                density /= max_density
-                visible = np.flatnonzero(density >= 0.012)
-                x_grid = x_grid[visible[0] : visible[-1] + 1]
-                density = density[visible[0] : visible[-1] + 1]
-                axis.fill_between(
-                    x_grid,
-                    y_base,
-                    y_base + density * density_height,
-                    color=PALETTE["density"],
-                    alpha=0.84,
-                    linewidth=0,
-                    zorder=2,
-                )
 
         for lower, upper, color, alpha, zorder in (
-            (quantile_025, quantile_975, PALETTE["interval_95"], 0.92, 3),
-            (quantile_10, quantile_90, PALETTE["interval_80"], 0.94, 4),
-            (quantile_25, quantile_75, PALETTE["interval_50"], 0.96, 5),
+            (q025, q975, PALETTE["interval_95"], 0.92, 3),
+            (q10, q90, PALETTE["interval_80"], 0.94, 4),
+            (q25, q75, PALETTE["interval_50"], 0.96, 5),
         ):
             left_edge = float(max(lower, x_min))
             right_edge = float(min(upper, x_max))
@@ -228,7 +206,7 @@ def _draw_distribution_panel(
     axis.set_xlim(x_min, x_max)
     axis.xaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
     metric_label = METRIC_LABELS[metric]
-    _format_panel_axis(
+    format_panel_axis(
         axis,
         "a",
         f"Observed {metric} distribution",
@@ -251,7 +229,7 @@ def _draw_distribution_panel(
     )
 
 
-def _draw_mean_panel(
+def draw_mean_panel(
     axis: Axes,
     metric_summary: pd.DataFrame,
     traits: Sequence[str],
@@ -338,7 +316,7 @@ def _draw_mean_panel(
         HeterosisMetric.MPH: "mid-parent",
         HeterosisMetric.BFH: "paternal",
     }[metric]
-    _format_panel_axis(
+    format_panel_axis(
         axis,
         "b",
         "Mean decomposition",
@@ -347,7 +325,7 @@ def _draw_mean_panel(
     )
 
 
-def _draw_prediction_panel(
+def draw_prediction_panel(
     axis: Axes,
     metric_summary: pd.DataFrame,
     traits: Sequence[str],
@@ -386,12 +364,12 @@ def _draw_prediction_panel(
         )
         handles.append(points)
 
-    _format_panel_axis(
+    format_panel_axis(
         axis, "c", "Predictive ability", "Pearson correlation (r)", handles
     )
 
 
-def _draw_variance_panel(
+def draw_variance_panel(
     axis: Axes,
     percentages: np.ndarray,
     metric: HeterosisMetric,
@@ -420,7 +398,7 @@ def _draw_variance_panel(
             zorder=2,
         )
         handles.append(bars)
-    _format_panel_axis(
+    format_panel_axis(
         axis,
         "d",
         f"Variance of predicted {metric}",
@@ -444,7 +422,7 @@ def heterosis_decomposition(
     out = Path(output_prefix)
     group_title = GROUP_TITLES[group]
 
-    def _run() -> None:
+    def run() -> None:
         summary_df = pd.read_table(
             summary_file, dtype={"trait": str, "metric": str, "component": str}
         )
@@ -461,15 +439,10 @@ def heterosis_decomposition(
             .loc[list(traits), ["pct_var_A", "pct_var_D", "pct_twice_cov_AD"]]
             .to_numpy()
         )
-        data_by_trait = {}
-        for trait, path in trait_files.items():
-            # Every repeat has the same observations. Use each F1 once for density.
-            data = pd.read_table(
-                path, usecols=["FID", "IID", "metric", "obs", "obs_ref"]
-            )
-            data_by_trait[trait] = data[data["metric"] == metric].drop_duplicates(
-                ["FID", "IID"]
-            )
+        relative_by_trait = {
+            trait: observed_percentages(path, metric)
+            for trait, path in trait_files.items()
+        }
 
         y_positions = list(range(len(traits) - 1, -1, -1))
         labels = [TRAITS[trait].label for trait in traits]
@@ -478,8 +451,8 @@ def heterosis_decomposition(
         width = 183 / 25.4 * 72
         panel_height = 20 * len(traits)
         height = 2 * panel_height + 106
-        with _PLOT_LOCK, plt.rc_context():
-            _configure_mpl()
+        with PLOT_LOCK, plt.rc_context():
+            configure_mpl()
             figure, panels = plt.subplots(
                 2, 2, figsize=(width / 72, height / 72), facecolor="white"
             )
@@ -515,22 +488,20 @@ def heterosis_decomposition(
                 panel.set_ylim(-0.55, len(traits) - 0.45)
                 panel.set_yticks(y_positions, abbreviations, fontsize=5.5)
 
-            _draw_distribution_panel(
-                panel_distribution, data_by_trait, metric, y_positions
+            draw_distribution_panel(
+                panel_distribution, relative_by_trait, metric, y_positions
             )
-            _draw_mean_panel(panel_mean, metric_summary, traits, metric, y_positions)
-            _draw_prediction_panel(
-                panel_prediction, metric_summary, traits, y_positions
-            )
-            _draw_variance_panel(panel_variance, percentages, metric, y_positions)
-            _save_figure(figure, out)
+            draw_mean_panel(panel_mean, metric_summary, traits, metric, y_positions)
+            draw_prediction_panel(panel_prediction, metric_summary, traits, y_positions)
+            draw_variance_panel(panel_variance, percentages, metric, y_positions)
+            save_figure(figure, out)
 
     return {
         "file_dep": [summary_file, Path(variance_path), *trait_files.values()],
         "targets": [Path(f"{out}.{fmt}") for fmt in FORMATS],
         "actions": [
             (create_folder, [out.parent]),
-            _run,
+            run,
         ],
         "clean": True,
     }

@@ -1,0 +1,115 @@
+"""Regress predicted additive and dominance effects on breeding years."""
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+import pandas as pd
+import statsmodels.formula.api as smf
+from scipy.stats import false_discovery_control
+
+__all__ = [
+    "EFFECTS",
+    "summary_rhs",
+    "formulas",
+    "read_years",
+    "fit_regressions",
+    "summarize",
+]
+
+IDS = ["FID", "IID"]
+EFFECTS = ("A", "D")
+F1_YEARS = {"breeding_year": "f1"}
+PARENT_YEARS = {
+    "maternal_breeding_year": "maternal",
+    "paternal_breeding_year": "paternal",
+}
+
+
+def summary_rhs(*, f1: bool) -> str:
+    years = F1_YEARS if f1 else PARENT_YEARS
+    return " + ".join(f"center({column})" for column in years)
+
+
+def formulas(*, f1: bool) -> dict[str, list[str]]:
+    """Map each regression to the columns required for complete observations."""
+    if f1:
+        models = {summary_rhs(f1=True): list(F1_YEARS)}
+    else:
+        models = {f"center({column})": [column] for column in PARENT_YEARS}
+        interaction = " * ".join(models)
+        models[summary_rhs(f1=False)] = list(PARENT_YEARS)
+        models[interaction] = list(PARENT_YEARS)
+    return {
+        f"{effect} ~ {rhs}": [effect, *predictors]
+        for effect in EFFECTS
+        for rhs, predictors in models.items()
+    }
+
+
+def read_hybrids(phenotype: Path, columns: Iterable[str], *, f1: bool) -> pd.DataFrame:
+    if f1:
+        return pd.read_table(phenotype, usecols=[*IDS, *columns])
+    data = pd.read_table(phenotype, usecols=[*IDS, "Type", *columns])
+    return data.query("Type == 'Hybrid'")
+
+
+def read_years(phenotype: Path, *, f1: bool) -> pd.DataFrame:
+    return read_hybrids(phenotype, F1_YEARS if f1 else PARENT_YEARS, f1=f1)
+
+
+def fit_regressions(
+    predictions: Path,
+    years: pd.DataFrame,
+    required_columns: Mapping[str, list[str]],
+    reports: Mapping[str, Path],
+) -> None:
+    """Write each OLS report and its coefficient table for one trait."""
+    pred = pd.read_table(predictions)
+    dataset = pred.merge(years, on=IDS, validate="one_to_one")
+    for formula, target in reports.items():
+        data = dataset.dropna(subset=required_columns[formula])
+        result = smf.ols(formula, data=data).fit()
+        target.write_text(result.summary().as_text())
+        result.summary2().tables[1].to_csv(
+            target.with_suffix(".tsv"), sep="\t", index_label="term"
+        )
+
+
+def summarize(
+    tables: Mapping[tuple[str, str], Path],
+    phenotype: Path,
+    sample_list: Path,
+    group_by_trait: Mapping[str, str],
+    *,
+    f1: bool,
+) -> pd.DataFrame:
+    """Collect slopes and adjust p-values across traits for each term and effect."""
+    traits = list(dict.fromkeys(trait for trait, effect in tables))
+    samples = pd.read_table(sample_list, usecols=IDS)
+    phenotypes = read_hybrids(phenotype, traits, f1=f1)
+    # Scale against all target hybrids, even those without breeding years.
+    hybrids = phenotypes.merge(samples, on=IDS, validate="one_to_one")
+    pheno_sd = hybrids[traits].std()
+    years = F1_YEARS if f1 else PARENT_YEARS
+    rows = []
+    for (trait, effect), path in tables.items():
+        coefficients = pd.read_table(path, index_col="term")
+        for column, label in years.items():
+            row = coefficients.loc[f"center({column})"]
+            rows.append(
+                {
+                    "trait": trait,
+                    "group": group_by_trait[trait],
+                    "effect": effect,
+                    "term": label,
+                    "beta": row["Coef."],
+                    "se": row["Std.Err."],
+                    "pvalue": row["P>|t|"],
+                    "pheno_sd": pheno_sd[trait],
+                }
+            )
+    summary = pd.DataFrame(rows)
+    summary["p_adj"] = summary.groupby(["term", "effect"])["pvalue"].transform(
+        lambda p: false_discovery_control(p.to_numpy(dtype=float), method="bh")
+    )
+    return summary

@@ -3,6 +3,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+__all__ = ["start_run"]
+
 
 def start_run(dodo: str) -> tuple[dict[str, Any], Path, dict[str, Any]]:
     workflow = Path(dodo).resolve().parent

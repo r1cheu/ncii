@@ -12,6 +12,8 @@ from ncii.genotype import bfile_path
 from ncii.io import read_reml_summary
 from ncii.profile import compute_profile_ci
 
+__all__ = ["Model", "grm_path", "grm", "RemlFit"]
+
 Model = Literal["A+D", "AA", "Full"]
 
 
@@ -59,11 +61,11 @@ class RemlFit:
     def summary(self) -> Path:
         return Path(f"{self.prefix}.summary")
 
-    def _dependencies(self) -> list[Path]:
+    def dependencies(self) -> list[Path]:
         grms = grm_path(self.grm[0])
         return [self.phenotype, *grms, *self.fixed, *self.random_discrete]
 
-    def _command(
+    def command(
         self, prefix: Path, *, fix_varcmp: tuple[str, float] | None = None
     ) -> list[str]:
         cmd = ["gelex", "reml", "--pheno", str(self.phenotype), "--out", str(prefix)]
@@ -93,19 +95,19 @@ class RemlFit:
 
     def task(self) -> dict[str, Any]:
         return {
-            "file_dep": self._dependencies(),
+            "file_dep": self.dependencies(),
             "targets": [self.summary, Path(f"{self.prefix}.vc.cor")],
             "actions": [
                 (create_folder, [self.prefix.parent]),
-                self._command(self.prefix),
+                self.command(self.prefix),
             ],
             "clean": True,
         }
 
-    def _profile_logl(self, scratch: Path, component: str, value: float) -> float:
+    def profile_logl(self, scratch: Path, component: str, value: float) -> float:
         suffix = "zero" if value == 0.0 else "eval"
         prefix = scratch / f"{component}_{suffix}"
-        cmd = self._command(prefix, fix_varcmp=(component, value))
+        cmd = self.command(prefix, fix_varcmp=(component, value))
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
             msg = res.stderr or res.stdout
@@ -117,7 +119,7 @@ class RemlFit:
         ci_path = Path(f"{output_prefix}.ci.tsv")
         points_path = Path(f"{output_prefix}.points.tsv")
 
-        def _run() -> None:
+        def run() -> None:
             full_summary = read_reml_summary(self.summary)
             logl_max = full_summary.log_likelihood
 
@@ -129,7 +131,7 @@ class RemlFit:
                     if component == "Residual":
                         continue
 
-                    eval_logl = partial(self._profile_logl, tmp_dir, component)
+                    eval_logl = partial(self.profile_logl, tmp_dir, component)
                     ci = compute_profile_ci(eval_logl, logl_max, est)
                     ci_rows.append(
                         {
@@ -158,11 +160,11 @@ class RemlFit:
             ).to_csv(points_path, sep="\t", index=False)
 
         return {
-            "file_dep": [self.summary, *self._dependencies()],
+            "file_dep": [self.summary, *self.dependencies()],
             "targets": [ci_path, points_path],
             "actions": [
                 (create_folder, [output_prefix.parent]),
-                _run,
+                run,
             ],
             "clean": True,
         }

@@ -5,6 +5,8 @@ from typing import Any
 from ncii import genotype
 from ncii.qtl import MarkerMode
 
+__all__ = ["plan", "tasks", "lead_file", "resolve"]
+
 
 def plan(
     traits: Iterable[str],
@@ -30,10 +32,10 @@ def plan(
             groups = {trait: [trait] for trait in traits}
         case _:
             raise ValueError("clump_kind must be 'all', 'group' or 'per-trait'")
-    return {_prefix(out_dir, name): members for name, members in groups.items()}
+    return {output_prefix(out_dir, name): members for name, members in groups.items()}
 
 
-def _prefix(out_dir: Path, name: str) -> Path:
+def output_prefix(out_dir: Path, name: str) -> Path:
     directory = out_dir / "clump"
     if name != "all":
         directory /= name
@@ -68,6 +70,16 @@ def tasks(
         }
 
 
+def lead_file(prefix: Path) -> Path | None:
+    """PLINK exits successfully without a .clumps file when no SNP passes P1."""
+    markers = prefix.with_suffix(".clumps")
+    if not markers.exists() and "No significant --clump results" in (
+        prefix.with_suffix(".log").read_text()
+    ):
+        return None
+    return markers
+
+
 def resolve(
     prefixes: Mapping[Path, list[str]] | None,
     traits: Mapping[str, int],
@@ -78,11 +90,8 @@ def resolve(
 
     sets: dict[Path | None, list[str]] = {}
     for prefix, members in prefixes.items():
-        markers = prefix.with_suffix(".clumps")
-        # PLINK exits successfully without a .clumps file when no SNP passes P1.
-        if not markers.exists() and "No significant --clump results" in (
-            prefix.with_suffix(".log").read_text()
-        ):
+        markers = lead_file(prefix)
+        if markers is None:
             print(f"No lead SNPs, skipping {', '.join(members)}")
             continue
         sets[markers] = members

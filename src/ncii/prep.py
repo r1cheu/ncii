@@ -5,6 +5,8 @@ from typing import Any
 
 from ncii import genotype, pheno
 
+__all__ = ["PrepInputs", "PrepOptions", "phenotype_tasks", "tasks"]
+
 
 @dataclass(frozen=True)
 class PrepInputs:

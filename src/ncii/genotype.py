@@ -7,14 +7,14 @@ import pandas as pd
 from bed_reader import open_bed
 from doit.tools import config_changed, create_folder
 
+__all__ = ["bfile_path", "filter_geno_count", "ld_prune", "pca", "het", "clump"]
+
 
 def bfile_path(prefix: Path | str) -> list[Path]:
     return [Path(f"{prefix}.{ext}") for ext in ("bed", "bim", "fam")]
 
 
-def _plink_input(
-    bfile: Path | str, sample: Path | str | None
-) -> tuple[str, list[Path]]:
+def plink_input(bfile: Path | str, sample: Path | str | None) -> tuple[str, list[Path]]:
     cmd = f"plink2 --bfile {bfile}"
     file_dep = bfile_path(bfile)
     if sample is not None:
@@ -35,9 +35,9 @@ def filter_geno_count(
     tmp_prefix = Path(f"{out}.tmp")
     gcount_path = Path(f"{tmp_prefix}.gcount")
     snps_path = Path(f"{tmp_prefix}.snps")
-    plink, file_dep = _plink_input(bfile, sample)
+    plink, file_dep = plink_input(bfile, sample)
 
-    def _filter_snps() -> None:
+    def filter_snps() -> None:
         with gcount_path.open() as src, snps_path.open("w") as dst:
             next(src)
             for line in src:
@@ -49,7 +49,7 @@ def filter_geno_count(
                 ):
                     dst.write(f"{snp_id}\n")
 
-    def _cleanup() -> None:
+    def cleanup() -> None:
         for suffix in ("gcount", "snps", "log"):
             Path(f"{tmp_prefix}.{suffix}").unlink(missing_ok=True)
 
@@ -60,9 +60,9 @@ def filter_geno_count(
             (create_folder, [out.parent]),
             f"{plink} --geno-counts cols=homref,refalt1,homalt1 "
             f"--threads {threads} --out {tmp_prefix}",
-            _filter_snps,
+            filter_snps,
             f"{plink} --extract {snps_path} --make-bed --threads {threads} --out {out}",
-            _cleanup,
+            cleanup,
         ],
         "clean": True,
     }
@@ -78,9 +78,9 @@ def ld_prune(
     out = Path(output_prefix)
     step1 = Path(f"{out}.step1")
     step2 = Path(f"{out}.step2")
-    plink, file_dep = _plink_input(bfile, sample)
+    plink, file_dep = plink_input(bfile, sample)
 
-    def _cleanup_steps() -> None:
+    def cleanup_steps() -> None:
         for prefix in (step1, step2):
             for suffix in ("prune.in", "prune.out", "log"):
                 Path(f"{prefix}.{suffix}").unlink(missing_ok=True)
@@ -95,7 +95,7 @@ def ld_prune(
             f"--threads {threads} --out {step2}",
             f"{plink} --extract {step2}.prune.in --make-bed "
             f"--threads {threads} --out {out}",
-            _cleanup_steps,
+            cleanup_steps,
         ],
         "clean": True,
     }
@@ -112,7 +112,7 @@ def pca(
     eigenvec = Path(f"{out}.eigenvec")
     eigenval = Path(f"{out}.eigenval")
 
-    def _strip_header_hash() -> None:
+    def strip_header_hash() -> None:
         text = eigenvec.read_text()
         if text.startswith("#"):
             eigenvec.write_text(text[1:])
@@ -124,7 +124,7 @@ def pca(
             (create_folder, [out.parent]),
             f"plink2 --bfile {bfile} --pca {num_pc} scols=fid "
             f"--threads {threads} --out {out}",
-            _strip_header_hash,
+            strip_header_hash,
         ],
         "clean": True,
     }
@@ -136,7 +136,7 @@ def het(bfile: Path | str, output_prefix: Path | str) -> dict[str, Any]:
     out_file = Path(f"{output_prefix}.het")
     mean_file = Path(f"{output_prefix}.mean")
 
-    def _run() -> None:
+    def run() -> None:
         chunk_size = 10_000
         with open_bed(bed_path) as bed:
             n_samples = bed.iid_count
@@ -165,7 +165,7 @@ def het(bfile: Path | str, output_prefix: Path | str) -> dict[str, Any]:
         "targets": [out_file, mean_file],
         "actions": [
             (create_folder, [out_file.parent]),
-            _run,
+            run,
         ],
         "clean": True,
     }
@@ -188,7 +188,7 @@ def clump(
     assoc_paths = [Path(a) for a in assocs]
     out = Path(output_prefix)
     out_file = Path(f"{out}.clumps")
-    plink, file_dep = _plink_input(bfile, sample)
+    plink, file_dep = plink_input(bfile, sample)
     assoc_files = ",".join(map(str, assoc_paths))
     cmd = (
         f"{plink} --clump {assoc_files} --clump-p-field P_{p_kind} "

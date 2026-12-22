@@ -14,6 +14,8 @@ from matplotlib.transforms import Affine2D, Bbox
 
 from ncii.traits import GROUP_TITLES, TRAITS
 
+__all__ = ["plot_scatter"]
+
 GROUPS = {
     "yield": (GROUP_TITLES["yield"], "#C95000", "o"),
     "morph": (GROUP_TITLES["morph"], "#0072B2", "D"),
@@ -44,7 +46,7 @@ CANDIDATE_OFFSETS = [
 ]
 
 
-def _place_labels(
+def place_labels(
     ax: Axes, term: str, points: pd.DataFrame, renderer: RendererAgg
 ) -> None:
     # Compare text, error bars and leader lines in print points at any output DPI.
@@ -265,7 +267,7 @@ def plot_scatter(summary: Path, targets: list[Path]) -> None:
         # Shared limits are final only after all panels have been drawn.
         canvas.draw()
         for ax, (term, _) in zip(axes, panels, strict=True):
-            _place_labels(ax, term, points.loc[term], canvas.get_renderer())
+            place_labels(ax, term, points.loc[term], canvas.get_renderer())
 
         for path in targets:
             fig.savefig(path, dpi=600)

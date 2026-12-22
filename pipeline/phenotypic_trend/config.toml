@@ -7,7 +7,7 @@ threads = 1
 [input]
 phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
 bfile = "data/pseudo_1127"
-sample_list = "data/WA_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
+sample_list = "data/TL_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
 
 # Zero-based column indices after IID, as in timeline/parent.toml.
 # Trait order determines the rows in the summary and figure.

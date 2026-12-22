@@ -12,6 +12,8 @@ from doit.tools import create_folder
 from ncii import genotype
 from ncii.prep import PrepOptions
 
+__all__ = ["MarkerMode", "extract", "tasks", "train", "predict"]
+
 
 class MarkerMode(StrEnum):
     QTL = "qtl"
@@ -33,7 +35,7 @@ def extract(
         file_dep.append(sample)
         keep = f" --keep {sample}"
 
-    def _write_snps() -> None:
+    def write_snps() -> None:
         if markers.suffix == ".bim":
             ids = pd.read_table(markers, header=None, usecols=[1], dtype=str)
         else:
@@ -46,7 +48,7 @@ def extract(
     if markers.suffix != ".snps":
         snps = output_prefix.with_suffix(".snps")
         targets.append(snps)
-        setup.append(_write_snps)
+        setup.append(write_snps)
 
     return {
         "file_dep": file_dep,
@@ -190,12 +192,12 @@ def predict(d: Path, bfile: Path) -> dict[str, Any]:
     return {
         "file_dep": [*genotype.bfile_path(bfile), effect, lut],
         "targets": [output],
-        "actions": [(_predict, [bfile, effect, lut, output])],
+        "actions": [(score_genotypes, [bfile, effect, lut, output])],
         "clean": True,
     }
 
 
-def _predict(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
+def score_genotypes(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
     effects = pd.read_table(effect, dtype={"SNP": str, "A1": str, "A2": str})
     with open_bed(bfile.with_suffix(".bed")) as bed:
         # The LUT follows the effect rows, including their allele orientation.

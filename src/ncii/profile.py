@@ -7,6 +7,8 @@ from scipy.stats import chi2
 
 from ncii.io import Estimate
 
+__all__ = ["ProfilePoint", "ProfileCI", "compute_profile_ci"]
+
 DELTA_LOGL_95 = float(chi2.ppf(0.95, df=1) / 2.0)  # 1.920729410347062
 BRENTQ_XTOL = 1e-4
 BRENTQ_RTOL = 1e-4

@@ -1,6 +1,9 @@
-"""Shared figure labels keyed by the original phenotype column names."""
+"""Trait groups and figure labels keyed by phenotype column name."""
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+
+__all__ = ["Trait", "TRAITS", "GROUP_TITLES", "group_by_trait"]
 
 
 @dataclass(frozen=True)
@@ -37,3 +40,7 @@ GROUP_TITLES = {
     "yield": "Yield-related traits",
     "morph": "Morphological traits",
 }
+
+
+def group_by_trait(groups: Mapping[str, Iterable[str]]) -> dict[str, str]:
+    return {trait: group for group, traits in groups.items() for trait in traits}

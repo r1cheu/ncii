@@ -4,14 +4,11 @@ import matplotlib as mpl
 import numpy as np
 import pandas as pd
 from matplotlib.figure import Figure
-from matplotlib.lines import Line2D
 
-from ncii.traits import GROUP_TITLES, TRAITS
+from ncii.traits import TRAITS
+from ncii.trend_plot import legend_handles, plot_estimates
 
-GROUPS = {
-    "yield": (GROUP_TITLES["yield"], "#C95000", "o"),
-    "morph": (GROUP_TITLES["morph"], "#0072B2", "D"),
-}
+__all__ = ["plot_trends"]
 
 
 def plot_trends(summary: Path, targets: list[Path]) -> None:
@@ -43,19 +40,7 @@ def plot_trends(summary: Path, targets: list[Path]) -> None:
             ax.tick_params(axis="y", length=0, pad=6)
             ax.tick_params(axis="x", length=2.5, width=0.6)
             ax.axvline(0, lw=0.6, color="0.55", ls="--", zorder=0)
-            for group, rows in points.groupby("group", sort=False):
-                _, color, marker = GROUPS[group]
-                ax.hlines(rows.index, rows["ci_low"], rows["ci_high"], color, lw=0.85)
-                ax.scatter(
-                    rows["beta_per_decade"],
-                    rows.index,
-                    s=12,
-                    marker=marker,
-                    edgecolors=color,
-                    facecolors=np.where(rows["p_adj"] < 0.05, color, "white"),
-                    linewidths=0.8,
-                    zorder=3,
-                )
+            plot_estimates(ax, points)
 
         fig.supxlabel(
             "Change in F1 phenotype (phenotypic SD per decade)",
@@ -63,28 +48,7 @@ def plot_trends(summary: Path, targets: list[Path]) -> None:
             y=0.092,
             fontsize=7,
         )
-        handles = [
-            Line2D([], [], marker=marker, color=color, label=label, ls="", ms=4)
-            for label, color, marker in GROUPS.values()
-        ]
-        handles.extend(
-            [
-                Line2D([], [], color="black", lw=0.85, label="95% CI"),
-                Line2D(
-                    [], [], color="black", marker="o", ls="", ms=4, label="FDR < 0.05"
-                ),
-                Line2D(
-                    [],
-                    [],
-                    color="black",
-                    marker="o",
-                    ls="",
-                    ms=4,
-                    mfc="white",
-                    label="FDR ≥ 0.05",
-                ),
-            ]
-        )
+        handles = legend_handles()
         fig.legend(
             handles=handles,
             loc="lower center",

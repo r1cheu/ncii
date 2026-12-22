@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
@@ -5,10 +6,25 @@ import pandas as pd
 from doit.tools import create_folder
 from scipy.stats import median_abs_deviation
 
-from ncii.io import read_samples
+from ncii.io import read_fam, read_samples
+
+__all__ = ["hybrid_samples", "intersect_sample", "remove_outlier"]
 
 
-def _read_trait(phenotype: Path, col: int) -> pd.DataFrame:
+def hybrid_samples(
+    sample_list: Path, phenotype: Path, columns: Iterable[str] = ()
+) -> pd.DataFrame:
+    """Select F1s in sample-list order, optionally including pedigree columns."""
+    ids = ["FID", "IID"]
+    data = pd.read_table(
+        phenotype, usecols=[*ids, "Type", *columns], dtype={"FID": str, "IID": str}
+    )
+    return read_samples(sample_list).merge(
+        data.loc[data["Type"] == "Hybrid"], on=ids, validate="one_to_one"
+    )
+
+
+def read_trait(phenotype: Path, col: int) -> pd.DataFrame:
     """Read one trait. Column zero is the first trait after IID."""
     df = pd.read_table(
         phenotype,
@@ -33,18 +49,11 @@ def intersect_sample(
     fam_path = Path(f"{bfile}.fam")
     out = Path(output)
 
-    def _run() -> None:
+    def run() -> None:
         ids = ["FID", "IID"]
-        fam = pd.read_csv(
-            fam_path,
-            sep=r"\s+",
-            header=None,
-            usecols=[0, 1],
-            names=ids,
-            dtype=str,
-        )
+        fam = read_fam(fam_path)
         sample_list = read_samples(sample_path)
-        observed = _read_trait(pheno_path, col)[ids]
+        observed = read_trait(pheno_path, col)[ids]
         common = fam.merge(sample_list, on=ids, validate="one_to_one").merge(
             observed, on=ids, validate="one_to_one"
         )
@@ -55,7 +64,7 @@ def intersect_sample(
         "targets": [out],
         "actions": [
             (create_folder, [out.parent]),
-            _run,
+            run,
         ],
         "clean": True,
     }
@@ -74,9 +83,9 @@ def remove_outlier(
     sample_path = Path(sample)
     sample_out = Path(sample_output)
 
-    def _run() -> None:
+    def run() -> None:
         ids = ["FID", "IID"]
-        df = _read_trait(pheno_path, col).merge(read_samples(sample_path), on=ids)
+        df = read_trait(pheno_path, col).merge(read_samples(sample_path), on=ids)
         values = df.iloc[:, 2]
         med = values.median()
         mad = median_abs_deviation(values, scale="normal")
@@ -88,6 +97,6 @@ def remove_outlier(
     return {
         "file_dep": [pheno_path, sample_path],
         "targets": [out, sample_out],
-        "actions": [(create_folder, [out.parent]), _run],
+        "actions": [(create_folder, [out.parent]), run],
         "clean": True,
     }

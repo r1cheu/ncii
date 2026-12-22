@@ -33,16 +33,16 @@ TRAIT_GROUPS = {
 }
 
 
-def _trait_dir(trait: str) -> Path:
+def trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
 FITS = {
     (trait, model): gelex.RemlFit(
-        phenotype=_trait_dir(trait) / "pheno.tsv",
-        prefix=_trait_dir(trait) / f"reml_{model}",
-        grm=(_trait_dir(trait) / "grm", model),
-        fixed=PREP_OPTIONS.covariates(_trait_dir(trait)),
+        phenotype=trait_dir(trait) / "pheno.tsv",
+        prefix=trait_dir(trait) / f"reml_{model}",
+        grm=(trait_dir(trait) / "grm", model),
+        fixed=PREP_OPTIONS.covariates(trait_dir(trait)),
         random_discrete=(RIDGE,) if RIDGE is not None else (),
         threads=THREADS,
     )
@@ -58,7 +58,7 @@ def task_prep() -> Iterator[dict[str, Any]]:
 
 def task_grm() -> Iterator[dict[str, Any]]:
     for trait in TRAITS:
-        d = _trait_dir(trait)
+        d = trait_dir(trait)
         yield {
             "name": trait,
             **gelex.grm(d / "pruned", d / "grm", threads=THREADS),
@@ -74,16 +74,16 @@ def task_profile_ci() -> Iterator[dict[str, Any]]:
     for (trait, model), fit in FITS.items():
         yield {
             "name": f"{trait}_{model}",
-            **fit.profile_task(trait, _trait_dir(trait) / f"profile_{model}"),
+            **fit.profile_task(trait, trait_dir(trait) / f"profile_{model}"),
         }
 
 
 def task_summary_profile_ci() -> Iterator[dict[str, Any]]:
     for model in MODELS:
-        inputs = [_trait_dir(trait) / f"profile_{model}.ci.tsv" for trait in TRAITS]
+        inputs = [trait_dir(trait) / f"profile_{model}.ci.tsv" for trait in TRAITS]
         out = OUT_DIR / f"profile_{model}.summary"
 
-        def _concat(paths: list[Path] = inputs, target: Path = out) -> None:
+        def concat(paths: list[Path] = inputs, target: Path = out) -> None:
             pd.concat((pd.read_table(p) for p in paths), ignore_index=True).to_csv(
                 target, sep="\t", index=False
             )
@@ -94,7 +94,7 @@ def task_summary_profile_ci() -> Iterator[dict[str, Any]]:
             "targets": [out],
             "actions": [
                 (create_folder, [out.parent]),
-                _concat,
+                concat,
             ],
             "clean": True,
         }
@@ -118,7 +118,7 @@ def task_plot_variance_bar() -> Iterator[dict[str, Any]]:
 
 
 def task_plot_collinearity() -> Iterator[dict[str, Any]]:
-    grm_prefixes = [_trait_dir(trait) / "grm" for trait in TRAITS]
+    grm_prefixes = [trait_dir(trait) / "grm" for trait in TRAITS]
     for model in MODELS:
         reml_summaries = [FITS[trait, model].summary for trait in TRAITS]
         yield {

@@ -4,6 +4,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+__all__ = [
+    "Estimate",
+    "RemlSummary",
+    "read_samples",
+    "read_fam",
+    "read_reml_summary",
+    "read_grm_tril",
+]
+
 
 @dataclass(frozen=True)
 class Estimate:
@@ -21,6 +30,13 @@ class RemlSummary:
 
 def read_samples(path: Path | str) -> pd.DataFrame:
     return pd.read_table(path, usecols=["FID", "IID"], dtype=str)
+
+
+def read_fam(path: Path | str) -> pd.DataFrame:
+    """Read sample IDs from the first two columns of a PLINK .fam file."""
+    return pd.read_csv(
+        path, sep=r"\s+", header=None, usecols=[0, 1], names=["FID", "IID"], dtype=str
+    )
 
 
 def read_reml_summary(path: Path | str) -> RemlSummary:

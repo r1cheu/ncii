@@ -1,0 +1,37 @@
+[resources]
+total_cores = 12
+threads = 2
+
+# Run one population at a time with pixi run heterozygosity.
+[input]
+phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
+bfile = "data/pseudo_1127"
+gwas_dir = "data/v8223_indica"
+sample_list = "data/WA_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
+
+[params]
+# Clump P_D separately for each trait using the same LD reference for both panels.
+clump_p1 = 1e-6
+clump_p2 = 1e-5
+
+[trait_groups]
+yield = [
+    "YieldPerPlant",
+    "FullGrainNumber",
+    "FullGrainNumberPerPanicle",
+    "TotalGrainNumber",
+    "TotalGrainNumberPerPanicle",
+    "SeedSettingRate",
+    "PanicleNumber",
+]
+morph = [
+    "PlantHeight",
+    "PanicleLength",
+    "PanicleNeckLength",
+    "FlagLeafLength",
+    "FlagLeafWidth",
+    "StrawWeight",
+    "GrainToStrawRatio",
+    "GrainShape",
+    "HeadingDate",
+]
