@@ -1,36 +1,36 @@
-import unittest
-
 import pandas as pd
+import pytest
 
 from ncii.heterosis.metrics import BetterParentMode, compute_metrics
 
 
-class HeterosisTests(unittest.TestCase):
-    def test_use_observed_parent_for_both_effects_and_average_ties(self):
-        hybrids = pd.DataFrame(
-            {
-                "FID": ["f", "f", "f"],
-                "IID": ["a", "b", "c"],
-                "Mother": ["high", "equal", "missing"],
-                "Father": ["low"] * 3,
-            }
-        )
-        obs = pd.Series({"a": 8, "b": 8, "c": 8, "high": 6, "equal": 2, "low": 2})
-        pred = pd.DataFrame(
-            {"A": [10, 10, 10, 1, 2, 6], "D": [9, 9, 9, 7, 8, 4]},
-            index=obs.index,
-        )
-        for mode, first in [
-            (BetterParentMode.MAX, [2, 9, 2]),
-            (BetterParentMode.MIN, [6, 4, 5]),
-        ]:
-            with self.subTest(mode=mode):
-                table = compute_metrics(hybrids, obs, pred, mode)
-                better = table.loc[
-                    table["metric"] == "BPH", ["obs", "pred_A", "pred_D"]
-                ]
-                self.assertEqual(better.values.tolist(), [first, [6, 6, 3]])
-                # Without the mother, only the paternal contrast is defined.
-                self.assertEqual(
-                    table.loc[table["IID"] == "c", "metric"].tolist(), ["BFH"]
-                )
+@pytest.mark.parametrize(
+    "mode, mother, expected",
+    [
+        (BetterParentMode.MAX, 6, (2, 9, 2)),
+        (BetterParentMode.MIN, 6, (6, 4, 5)),
+        (BetterParentMode.MAX, 2, (6, 6.5, 3.5)),
+    ],
+    ids=["higher-mother", "lower-father", "tied-parents"],
+)
+def test_bph_uses_the_observed_parent_or_averages_tied_parents(mode, mother, expected):
+    hybrids = pd.DataFrame([{"FID": "f", "IID": "h", "Mother": "m", "Father": "p"}])
+    observations = pd.Series({"h": 8, "m": mother, "p": 2})
+    # The parents rank oppositely for additive and dominance effects.
+    predictions = pd.DataFrame({"A": [10, 1, 6], "D": [9, 7, 4]}, index=["h", "m", "p"])
+
+    metrics = compute_metrics(hybrids, observations, predictions, mode).set_index(
+        "metric"
+    )
+
+    assert tuple(metrics.loc["BPH", ["obs", "pred_A", "pred_D"]]) == expected
+
+
+def test_missing_mother_leaves_only_the_paternal_contrast():
+    hybrids = pd.DataFrame([{"FID": "f", "IID": "h", "Mother": "m", "Father": "p"}])
+    observations = pd.Series({"h": 8, "p": 2})
+    predictions = pd.DataFrame({"A": [10, 6], "D": [9, 4]}, index=["h", "p"])
+
+    metrics = compute_metrics(hybrids, observations, predictions, BetterParentMode.MAX)
+
+    assert metrics[["metric", "obs"]].values.tolist() == [["BFH", 6]]
