@@ -6,6 +6,7 @@ import pandas as pd
 from scipy.stats import median_abs_deviation
 
 from ncii.samples import read_fam, read_samples
+from ncii.traits import TRAIT_NAMES
 
 __all__ = ["intersect_sample", "remove_outlier"]
 
@@ -19,7 +20,7 @@ def read_trait(phenotype: Path, col: int) -> pd.DataFrame:
     )
     trait_col = df.columns[2]
     df[trait_col] = pd.to_numeric(df[trait_col])
-    return df.dropna()
+    return df.dropna().rename(columns=TRAIT_NAMES)
 
 
 def intersect_sample(

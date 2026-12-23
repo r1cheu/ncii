@@ -15,9 +15,10 @@ from ncii.traits import TRAITS
 
 COLUMNS = {
     "phenotype": ("Phenotype", None, plotting.GREEN),
-    "increasing": ("Trait-increasing allele frequency", "n_additive", plotting.BLUE),
+    "increasing": ("Trait-increasing allele\nfrequency", "n_additive", plotting.BLUE),
     "positive": ("H$^{+}$ (D > 0)", "n_positive", plotting.ORANGE),
     "negative": ("H$^{-}$ (D < 0)", "n_negative", plotting.ORANGE),
+    "gap": ("H$^{+}$ − H$^{-}$", None, plotting.ORANGE),
 }
 
 STYLE = mpl.RcParams(
@@ -67,16 +68,16 @@ def plot_trends(
         subset.loc[scaled, "pheno_sd"], axis=0
     )
     with plotting.PLOT_LOCK, mpl.rc_context(STYLE):
-        height = 110 if len(traits) <= 8 else 168
+        height = 110 if len(traits) <= 8 else 150
         fig = Figure(figsize=(183 / 25.4, height / 25.4))
         axes = fig.subplots(2, len(COLUMNS), sharex="col", sharey=True)
         fig.subplots_adjust(
             left=39 / 183,
             right=0.98,
-            top=1 - 14 / height,
+            top=1 - 16 / height,
             bottom=14 / height,
             wspace=0.43,
-            hspace=20 / (height - 48) * 2,
+            hspace=22 / (height - 52) * 2,
         )
         locator = MaxNLocator(
             nbins=1, min_n_ticks=1, steps=[1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
@@ -120,7 +121,7 @@ def plot_trends(
             first = axes[row, 0]
             first.set_yticks(range(len(traits)), [TRAITS[t].label for t in traits])
             top = first.get_position().y1
-            y = top + 9 / height
+            y = top + 11 / height
             fig.text(0.012, y, letter, weight="bold", size=8, va="center")
             fig.text(0.04, y, f"{panel} hybrids", weight="bold", size=7, va="center")
             fig.text(
@@ -132,7 +133,7 @@ def plot_trends(
             for start, end, heading in (
                 (0, 0, "SD per decade"),
                 (1, 1, "Additive QTL (pp per decade)"),
-                (2, 3, "Dominance QTL heterozygosity (pp per decade)"),
+                (2, 4, "Dominance QTL heterozygosity (pp per decade)"),
             ):
                 left = axes[row, start].get_position().x0
                 right = axes[row, end].get_position().x1

@@ -8,9 +8,9 @@ from typing import Any
 import pandas as pd
 import statsmodels.formula.api as smf
 from bed_reader import open_bed
-from scipy.stats import false_discovery_control
 
 from ncii.samples import hybrid_samples
+from ncii.trends import adjust_trends
 
 __all__ = ["Results", "analyze"]
 
@@ -98,6 +98,7 @@ def fit_trend(data: pd.DataFrame, measure: str, term: str) -> dict[str, Any]:
         "n": len(observed),
         "n_mothers": observed["Mother"].nunique(),
         "n_fathers": observed["Father"].nunique(),
+        "pvalue": float("nan"),
     }
     if observed.empty:
         return {**result, "status": "no_observations"}
@@ -133,12 +134,7 @@ def summarize(rates: pd.DataFrame, group_by_trait: Mapping[str, str]) -> pd.Data
         for term in PARENTS:
             for measure in ("increasing", "positive", "negative", "gap"):
                 rows.append({**info, **fit_trend(data, measure, term)})
-    summary = pd.DataFrame(rows)
-    tested = summary.dropna(subset=["pvalue"])
-    summary["p_adj"] = tested.groupby(["term", "measure"])["pvalue"].transform(
-        false_discovery_control, method="bh"
-    )
-    return summary
+    return adjust_trends(pd.DataFrame(rows))
 
 
 @dataclass(frozen=True)

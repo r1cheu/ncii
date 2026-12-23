@@ -5,7 +5,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from scipy.stats import false_discovery_control
+
+from ncii.fdr import adjust_bh
 
 from .formats import read_grm_tril, read_reml_summary
 
@@ -48,9 +49,7 @@ def variance_table(
 
     table = pd.DataFrame(rows)
     for key in components:
-        table[f"{key}_q"] = false_discovery_control(
-            table[f"{key}_p"].to_numpy(dtype=float), method="bh"
-        )
+        table[f"{key}_q"] = adjust_bh(table[f"{key}_p"])
     return table, has_ridge
 
 

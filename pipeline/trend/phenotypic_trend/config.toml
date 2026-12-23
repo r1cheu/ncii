@@ -12,41 +12,31 @@ sample_list = "data/TL_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.
 # Zero-based column indices after IID, as in genetic_trend/parent.toml.
 # Trait order determines the rows in the summary and figure.
 [traits]
-YieldPerPlant = 11
-FullGrainNumber = 18
-FullGrainNumberPerPanicle = 15
-TotalGrainNumber = 16
-TotalGrainNumberPerPanicle = 14
-SeedSettingRate = 13
-PanicleNumber = 6
-PlantHeight = 0
-PanicleLength = 2
-PanicleNeckLength = 3
 FlagLeafLength = 4
 FlagLeafWidth = 5
-StrawWeight = 9
+PanicleNeckLength = 3
+PanicleNumber = 6
+TotalGrainNumberPerPlant = 16
+TotalGrainNumberPerPanicle = 14
+SeedSettingRate = 13
+FullGrainNumberPerPlant = 18
+FullGrainNumberPerPanicle = 15
 GrainToStrawRatio = 10
-GrainShape = 19
-HeadingDate = 25
+YieldPerPlant = 11
 
 [trait_groups]
 yield = [
-    "YieldPerPlant",
-    "FullGrainNumber",
-    "FullGrainNumberPerPanicle",
-    "TotalGrainNumber",
+    "PanicleNumber",
+    "TotalGrainNumberPerPlant",
     "TotalGrainNumberPerPanicle",
     "SeedSettingRate",
-    "PanicleNumber",
+    "FullGrainNumberPerPlant",
+    "FullGrainNumberPerPanicle",
+    "YieldPerPlant",
 ]
 morph = [
-    "PlantHeight",
-    "PanicleLength",
-    "PanicleNeckLength",
     "FlagLeafLength",
     "FlagLeafWidth",
-    "StrawWeight",
+    "PanicleNeckLength",
     "GrainToStrawRatio",
-    "GrainShape",
-    "HeadingDate",
 ]

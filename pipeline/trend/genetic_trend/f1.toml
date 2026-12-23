@@ -25,37 +25,29 @@ iters = 50000
 burn_in = 10000
 thin = 10
 
-# Zero-based after IID. EmptyGrainNumber has no corresponding GWAS.
+# Zero-based after IID. F1 lacks PanicleNeckLength and GrainToStrawRatio.
 [traits]
-HeadingDate = 0
-PanicleLength = 1
-KiloGrainWeight = 2
-YieldPerPlant = 3
 FlagLeafLength = 4
 FlagLeafWidth = 5
 PanicleNumber = 6
-PlantHeight = 7
-FullGrainNumber = 8
-TotalGrainNumber = 9
-FullGrainNumberPerPanicle = 10
+TotalGrainNumberPerPlant = 9
 TotalGrainNumberPerPanicle = 11
 SeedSettingRate = 13
+FullGrainNumberPerPlant = 8
+FullGrainNumberPerPanicle = 10
+YieldPerPlant = 3
 
 [trait_groups]
 yield = [
-    "YieldPerPlant",
-    "KiloGrainWeight",
-    "FullGrainNumber",
-    "FullGrainNumberPerPanicle",
-    "TotalGrainNumber",
+    "PanicleNumber",
+    "TotalGrainNumberPerPlant",
     "TotalGrainNumberPerPanicle",
     "SeedSettingRate",
-    "PanicleNumber",
+    "FullGrainNumberPerPlant",
+    "FullGrainNumberPerPanicle",
+    "YieldPerPlant",
 ]
 morph = [
-    "PlantHeight",
-    "PanicleLength",
     "FlagLeafLength",
     "FlagLeafWidth",
-    "HeadingDate",
 ]

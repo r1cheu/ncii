@@ -6,12 +6,69 @@ import numpy as np
 import pandas as pd
 from bed_reader import to_bed
 
+from ncii.trends import adjust_trends
 from ncii.trends.combine import combine, select_traits
 from ncii.trends.heterozygosity import calculate_rates
 from ncii.workflow import start_run
 
 
 class TrendTests(unittest.TestCase):
+    def test_bh_counts_only_observed_tests_per_term_and_measure(self):
+        data = pd.DataFrame(
+            {
+                "term": ["maternal"] * 5 + ["paternal"],
+                "measure": [
+                    "positive",
+                    "gap",
+                    "positive",
+                    "gap",
+                    "positive",
+                    "positive",
+                ],
+                "pvalue": [0.01, np.nan, np.nan, np.nan, 1.0, 0.01],
+            }
+        )
+        result = adjust_trends(data)
+        self.assertEqual(result["n_tests"].tolist(), [2, 0, 2, 0, 2, 1])
+        np.testing.assert_allclose(
+            result["p_adj"], [0.02, np.nan, np.nan, np.nan, 1.0, 0.01]
+        )
+
+    def test_combination_recomputes_bh_after_selecting_the_current_traits(self):
+        data = pd.DataFrame(
+            {
+                "population": "WA",
+                "trait": [
+                    "FullGrainNumber",
+                    "StrawWeight",
+                    "FlagLeafWidth",
+                    "FlagLeafLength",
+                ],
+                "measure": "phenotype",
+                "group": ["yield", "morph", "morph", "morph"],
+                "pvalue": [0.01, 0.3, 0.8, 0.04],
+                "p_adj": 1.0,
+                "p_adj_group": 1.0,
+                "n_tests_group": [1, 3, 3, 3],
+            }
+        )
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "summary.tsv"
+            pd.concat([data.assign(term=t) for t in ["maternal", "paternal"]]).to_csv(
+                path, sep="\t", index=False
+            )
+            combined = combine({"WA": {"phenotype": path}})
+        result = combined.query("term == 'paternal'")
+        self.assertEqual(
+            result["trait"].tolist(),
+            ["FlagLeafLength", "FlagLeafWidth", "FullGrainNumberPerPlant"],
+        )
+        self.assertEqual(result["n_tests"].tolist(), [3, 3, 3])
+        self.assertNotIn("n_tests_group", result)
+        self.assertNotIn("p_adj_group", result)
+        self.assertEqual(result["group"].tolist(), ["morph", "morph", "yield"])
+        np.testing.assert_allclose(result["p_adj"], [0.06, 0.8, 0.03])
+
     def test_effect_alleles_and_dominance_use_their_own_leads(self):
         hybrids = pd.DataFrame({"FID": ["f", "f"], "IID": ["x", "y"]})
         loci = pd.DataFrame(

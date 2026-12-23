@@ -7,6 +7,8 @@ from typing import Any
 
 import pandas as pd
 
+from ncii.traits import source_name
+
 from . import plink
 
 __all__ = ["MarkerMode", "per_trait", "plan", "tasks", "trend_loci", "resolve"]
@@ -57,7 +59,7 @@ def output_prefix(out_dir: Path, name: str) -> Path:
 
 
 def association_file(gwas_dir: Path, trait: str) -> Path:
-    return gwas_dir / trait / "assoc.gwas.tsv"
+    return gwas_dir / source_name(trait) / "assoc.gwas.tsv"
 
 
 def tasks(

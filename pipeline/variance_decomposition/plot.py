@@ -308,12 +308,9 @@ def variance_bar(
     def run() -> None:
         components = {comp.key: comp.term for comp in spec.components}
         table, has_ridge = variance.variance_table(summary_path, reml_map, components)
-        n_tested = len(table)
-        table = (
-            table[table["trait"].isin(traits)]
-            .sort_values("H2", ascending=False)
-            .reset_index(drop=True)
-        )
+        counts = {key: table[f"{key}_q"].count() for key in components}
+        tested = ", ".join(f"{key} = {count}" for key, count in counts.items())
+        table = table.set_index("trait").loc[list(traits)].reset_index()
         n = len(table)
         k = len(spec.components)
         y_pos = np.arange(n)[::-1]
@@ -366,8 +363,8 @@ def variance_bar(
             fig.text(
                 0.5,
                 4 / height,
-                f"LD-pruned, NS coding, IINT.  Whiskers: 95% profile likelihood CI.  "
-                f"* BH-FDR < 0.05 across {n_tested} traits (LRT).",
+                "LD-pruned, NS coding, IINT. Whiskers show 95% profile likelihood CIs. "
+                f"* BH-FDR < 0.05 (LRT). Traits tested per component ({tested}).",
                 ha="center",
                 va="bottom",
                 fontsize=5,

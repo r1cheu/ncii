@@ -5,9 +5,10 @@ from pathlib import Path
 
 import pandas as pd
 import statsmodels.formula.api as smf
-from scipy.stats import false_discovery_control
 
 from ncii.samples import read_samples
+from ncii.traits import TRAIT_NAMES
+from ncii.trends import adjust_trends
 
 __all__ = ["summarize"]
 
@@ -51,9 +52,9 @@ def summarize(
     observations: Mapping[str, Path],
     group_by_trait: Mapping[str, str],
 ) -> pd.DataFrame:
-    """Estimate change per decade and adjust p-values overall and by trait group."""
+    """Estimate change per decade and adjust across all traits for each parent."""
     samples = read_samples(sample_list)
-    phenotypes = pd.read_table(phenotype)
+    phenotypes = pd.read_table(phenotype).rename(columns=TRAIT_NAMES)
     hybrids = samples.merge(phenotypes, on=IDS, validate="one_to_one")
     # Scale by all target hybrids, including those with missing years.
     pheno_sd = hybrids[list(observations)].std()
@@ -67,10 +68,4 @@ def summarize(
     ]
     summary = pd.concat(fits, ignore_index=True)
     summary["pheno_sd"] = summary["trait"].map(pheno_sd)
-    summary["p_adj"] = summary.groupby("term")["pvalue"].transform(
-        false_discovery_control, method="bh"
-    )
-    summary["p_adj_group"] = summary.groupby(["term", "group"])["pvalue"].transform(
-        false_discovery_control, method="bh"
-    )
-    return summary
+    return adjust_trends(summary)

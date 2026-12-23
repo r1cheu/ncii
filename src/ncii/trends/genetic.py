@@ -6,9 +6,9 @@ from typing import Any
 
 import pandas as pd
 import statsmodels.formula.api as smf
-from scipy.stats import false_discovery_control
 
-from ncii.trends import write_summary
+from ncii.traits import TRAIT_NAMES, source_name
+from ncii.trends import adjust_trends, write_summary
 
 __all__ = ["tasks"]
 
@@ -43,10 +43,11 @@ def formulas(*, f1: bool) -> dict[str, list[str]]:
 
 
 def read_hybrids(phenotype: Path, columns: Iterable[str], *, f1: bool) -> pd.DataFrame:
-    if f1:
-        return pd.read_table(phenotype, usecols=[*IDS, *columns])
-    data = pd.read_table(phenotype, usecols=[*IDS, "Type", *columns])
-    return data.query("Type == 'Hybrid'")
+    usecols = [*IDS, *(source_name(column) for column in columns)]
+    if not f1:
+        usecols.append("Type")
+    data = pd.read_table(phenotype, usecols=usecols).rename(columns=TRAIT_NAMES)
+    return data if f1 else data.query("Type == 'Hybrid'")
 
 
 def fit_regressions(
@@ -103,11 +104,7 @@ def summarize(
                     "pheno_sd": pheno_sd[trait],
                 }
             )
-    summary = pd.DataFrame(rows)
-    summary["p_adj"] = summary.groupby(["term", "measure"])["pvalue"].transform(
-        lambda p: false_discovery_control(p.to_numpy(dtype=float), method="bh")
-    )
-    return summary
+    return adjust_trends(pd.DataFrame(rows))
 
 
 def tasks(

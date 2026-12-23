@@ -1,24 +1,34 @@
-"""Combine the two panels without re-fitting models or adjusting tests again."""
+"""Combine parental fits using the current set of traits for FDR control."""
 
 from collections.abc import Mapping
 from pathlib import Path
 
 import pandas as pd
 
+from ncii.traits import TRAIT_NAMES, TRAITS
+from ncii.trends import adjust_trends
+
 __all__ = ["combine", "select_traits"]
 
 
 def combine(inputs: Mapping[str, Mapping[str, Path]]) -> pd.DataFrame:
-    """Read one parental summary per analysis and population."""
+    """Recompute from raw p-values before selecting traits for the main figure."""
     tables = []
     for population, paths in inputs.items():
         for path in paths.values():
-            data = pd.read_table(path)
+            data = pd.read_table(
+                path, usecols=lambda col: col not in {"p_adj_group", "n_tests_group"}
+            )
             if set(data["population"]) != {population}:
                 raise ValueError(f"Expected {population} results in {path}")
             if set(data["term"]) != {"maternal", "paternal"}:
                 raise ValueError(f"Expected parental breeding years in {path}")
-            tables.append(data)
+            # Pinned summaries can include extra traits and their old adjustments.
+            data["trait"] = data["trait"].replace(TRAIT_NAMES)
+            data = data.loc[data["trait"].isin(TRAITS)].copy()
+            data["trait"] = pd.Categorical(data["trait"], categories=list(TRAITS))
+            data = data.sort_values("trait", kind="stable")
+            tables.append(adjust_trends(data))
     return pd.concat(tables, ignore_index=True)
 
 
