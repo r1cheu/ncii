@@ -4,6 +4,7 @@ from typing import Any
 import pandas as pd
 import plot
 
+from ncii import plotting
 from ncii.trends.combine import combine, select_traits
 from ncii.workflow import start_run
 
@@ -37,18 +38,23 @@ def task_combine() -> dict[str, Any]:
 
 
 def task_plot() -> dict[str, Any]:
-    targets = [OUT_DIR / f"{name}.pdf" for name in ("main", "paternal", "maternal")]
+    main = OUT_DIR / "main"
+    parents = [OUT_DIR / term for term in ("paternal", "maternal")]
 
     def run() -> None:
         data = pd.read_table(COMBINED)
         selected = pd.read_table(SELECTED)["trait"].tolist()
         traits = data.loc[data["measure"] == "phenotype", "trait"].unique().tolist()
-        plot.plot_trends(data, selected, TERM, FDR, targets[0])
-        for target in targets[1:]:
-            plot.plot_trends(data, traits, target.stem, FDR, target)
+        plot.plot_trends(data, selected, TERM, FDR, main)
+        for prefix in parents:
+            plot.plot_trends(data, traits, prefix.name, FDR, prefix)
 
     return {
-        "file_dep": [COMBINED, SELECTED, Path(__file__).with_name("plot.py")],
+        "file_dep": [COMBINED, SELECTED, Path(plot.__file__), Path(plotting.__file__)],
         "actions": [run],
-        "targets": targets,
+        "targets": [
+            path
+            for prefix in (main, *parents)
+            for path in plotting.figure_paths(prefix)
+        ],
     }

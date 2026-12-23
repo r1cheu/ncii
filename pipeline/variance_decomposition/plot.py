@@ -1,43 +1,48 @@
-import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import matplotlib as mpl
 import matplotlib.patches as mpatches
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from doit.tools import create_folder
 from matplotlib.axes import Axes
+from matplotlib.collections import QuadMesh
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.figure import Figure
-from matplotlib.image import AxesImage
 from matplotlib.lines import Line2D
 
-from ncii import variance
+from ncii import plotting, variance
 from ncii.traits import GROUP_TITLES, TRAITS
 from ncii.variance import Model, grm_path
 
 __all__ = ["variance_bar", "collinearity"]
 
 BAR_HEIGHT = 0.56
-FORMATS = ("svg", "png")
-PLOT_LOCK = threading.Lock()
 
 PALETTE = {
-    "A": "#3B6EA5",
-    "D": "#E69F00",
-    "AA": "#2A8C55",
-    "AD": "#8856A7",
-    "DD": "#C95B42",
-    "ridge": "#D0D5DD",
-    "residual": "#F5F6F8",
+    "A": plotting.BLUE,
+    "D": plotting.ORANGE,
+    "AA": plotting.GREEN,
+    "AD": plotting.PURPLE,
+    "DD": plotting.RED,
+    "ridge": plotting.GRAY,
+    "residual": plotting.PALE_GRAY,
 }
 
 STEEL_DIV = LinearSegmentedColormap.from_list(
     "steel_div",
-    ["#B83A2D", "#E38B78", "#F7D6CE", "#FFFFFF", "#D2E2F2", "#6B9BC7", "#2B5C8F"],
+    [
+        "#B83A2D",
+        "#E38B78",
+        "#F7D6CE",
+        "#FFFFFF",
+        plotting.LIGHT_BLUE,
+        plotting.MID_BLUE,
+        "#2B5C8F",
+    ],
 )
 
 
@@ -57,8 +62,6 @@ class ModelSpec:
     h2_formula: str
     components: tuple[ComponentSpec, ...]
     collinearity_terms: tuple[tuple[str, str], ...]
-    figure_width: float
-    left_margin: float
 
 
 COMP_A = ComponentSpec(
@@ -88,8 +91,6 @@ MODEL_SPECS: dict[Model, ModelSpec] = {
             ("ridge", "Ridge"),
             ("Residual", "Residual"),
         ),
-        figure_width=11.2,
-        left_margin=0.175,
     ),
     "AA": ModelSpec(
         tag="A+D+AA",
@@ -102,8 +103,6 @@ MODEL_SPECS: dict[Model, ModelSpec] = {
             ("ridge", "Ridge"),
             ("Residual", "Residual"),
         ),
-        figure_width=13.6,
-        left_margin=0.145,
     ),
     "Full": ModelSpec(
         tag="A+D+AA+AD+DD",
@@ -118,15 +117,8 @@ MODEL_SPECS: dict[Model, ModelSpec] = {
             ("ridge", "Ridge"),
             ("Residual", "Residual"),
         ),
-        figure_width=17.5,
-        left_margin=0.115,
     ),
 }
-
-
-def configure_mpl() -> None:
-    plt.switch_backend("Agg")
-    plt.rcParams["font.family"] = "DejaVu Sans"
 
 
 def style_bar_axis(ax: Axes) -> None:
@@ -136,19 +128,9 @@ def style_bar_axis(ax: Axes) -> None:
     ax.spines["bottom"].set_color("#A0A8B0")
     ax.spines["left"].set_linewidth(0.7)
     ax.spines["bottom"].set_linewidth(0.7)
-    ax.tick_params(colors="#333333", labelsize=9.0, length=2.5, width=0.6)
+    ax.tick_params(labelsize=5, length=2, width=0.5, pad=2)
     ax.tick_params(axis="y", length=0)
     ax.set_axisbelow(True)
-
-
-def save_figure(fig: Figure, out_prefix: Path, dpi: int = 200) -> None:
-    for fmt in FORMATS:
-        path = Path(f"{out_prefix}.{fmt}")
-        if fmt == "png":
-            fig.savefig(path, dpi=dpi)
-        else:
-            fig.savefig(path)
-    plt.close(fig)
 
 
 def draw_stacked_panel(
@@ -179,7 +161,7 @@ def draw_stacked_panel(
             height=BAR_HEIGHT,
             color=comp.color,
             edgecolor="#FFFFFF",
-            linewidth=0.7,
+            linewidth=0.45,
         )
         text_color = "#222222" if comp.key == "D" else "#FFFFFF"
         for y, x0, v in zip(y_pos, left, vals, strict=True):
@@ -191,7 +173,7 @@ def draw_stacked_panel(
                     ha="center",
                     va="center",
                     color=text_color,
-                    fontsize=8.2,
+                    fontsize=5,
                 )
         left = left + vals
 
@@ -203,7 +185,7 @@ def draw_stacked_panel(
             height=BAR_HEIGHT,
             color=PALETTE["ridge"],
             edgecolor="#FFFFFF",
-            linewidth=0.7,
+            linewidth=0.45,
         )
 
     for y, h2 in zip(y_pos, table["H2"].to_numpy(dtype=float), strict=True):
@@ -213,8 +195,7 @@ def draw_stacked_panel(
             f"{h2:.1f}%",
             ha="left",
             va="center",
-            color="#333333",
-            fontsize=8.4,
+            fontsize=5,
         )
 
     ax.text(
@@ -223,8 +204,7 @@ def draw_stacked_panel(
         "H²",
         ha="left",
         va="bottom",
-        color="#333333",
-        fontsize=8.8,
+        fontsize=5.5,
         fontweight="bold",
     )
     ax.set_xlim(0, 113)
@@ -233,22 +213,18 @@ def draw_stacked_panel(
     ax.set_yticks(y_pos)
     ax.set_yticklabels(
         [TRAITS[trait].label for trait in table["trait"]],
-        fontsize=7,
-        color="black",
-        fontfamily="Arial",
+        fontsize=5.5,
     )
     ax.set_ylim(-0.6, n - 0.4)
     ax.set_xlabel(
         "Proportion of phenotypic variance (%)",
-        fontsize=9.0,
-        color="#333333",
-        labelpad=5,
+        fontsize=6,
+        labelpad=3,
     )
     ax.set_title(
         f"Total genetic variance (H² = {spec.h2_formula})",
-        fontsize=10.0,
-        color="#1A1A1A",
-        pad=14,
+        fontsize=5.8,
+        pad=9,
     )
 
 
@@ -288,9 +264,9 @@ def draw_component_panels(
                 xerr=[vals[mask] - lo[mask], hi[mask] - vals[mask]],
                 fmt="none",
                 ecolor="#222222",
-                elinewidth=0.8,
-                capsize=1.8,
-                capthick=0.75,
+                elinewidth=0.55,
+                capsize=1.3,
+                capthick=0.5,
             )
 
         pad = xmax * 0.025
@@ -302,8 +278,7 @@ def draw_component_panels(
                     star,
                     ha="left",
                     va="center",
-                    color="#222222",
-                    fontsize=9.0,
+                    fontsize=6,
                 )
 
         ax.set_xlim(0, xmax)
@@ -312,7 +287,7 @@ def draw_component_panels(
         ax.set_yticks(y_pos)
         ax.set_yticklabels([])
         ax.set_ylim(-0.6, n - 0.4)
-        ax.set_title(comp.title, fontsize=10.0, color="#1A1A1A", pad=14)
+        ax.set_title(comp.title, fontsize=5.8, pad=9)
 
 
 def variance_bar(
@@ -343,14 +318,14 @@ def variance_bar(
         k = len(spec.components)
         y_pos = np.arange(n)[::-1]
 
-        with PLOT_LOCK:
-            configure_mpl()
-            fig_h = 0.40 * n + 1.68
-            fig, axes = plt.subplots(
+        with plotting.PLOT_LOCK, mpl.rc_context(plotting.STYLE):
+            # Reserve space for headings, axes, legend and footnote in points.
+            height = 18 * n + 86
+            fig = Figure(figsize=(183 / 25.4, height / 72))
+            axes = fig.subplots(
                 1,
                 1 + k,
-                figsize=(spec.figure_width, fig_h),
-                gridspec_kw={"width_ratios": [2.05, *([1.0] * k)], "wspace": 0.12},
+                gridspec_kw={"width_ratios": [2.6, *([1.0] * k)], "wspace": 0.17},
             )
 
             draw_stacked_panel(axes[0], table, y_pos, spec, has_ridge=has_ridge)
@@ -358,9 +333,8 @@ def variance_bar(
 
             fig.suptitle(
                 f"{group_title} ({spec.tag})",
-                fontsize=11.5,
-                color="#111111",
-                y=1.0 - 0.14 / fig_h,
+                fontsize=7,
+                y=1.0 - 5 / height,
             )
             handles = [
                 mpatches.Patch(facecolor=c.color, label=c.title)
@@ -373,7 +347,7 @@ def variance_bar(
             handles.append(
                 mpatches.Patch(
                     facecolor=PALETTE["residual"],
-                    edgecolor="#D0D5DD",
+                    edgecolor=plotting.GRAY,
                     linewidth=0.6,
                     label="Residual",
                 )
@@ -381,40 +355,38 @@ def variance_bar(
             fig.legend(
                 handles=handles,
                 loc="lower center",
-                bbox_to_anchor=(0.5, 0.27 / fig_h),
+                bbox_to_anchor=(0.5, 12 / height),
                 ncol=len(handles),
                 frameon=False,
-                fontsize=8.8,
+                fontsize=5.5,
                 handlelength=1.1,
                 handleheight=0.75,
                 columnspacing=1.2,
             )
             fig.text(
                 0.5,
-                0.05 / fig_h,
+                4 / height,
                 f"LD-pruned, NS coding, IINT.  Whiskers: 95% profile likelihood CI.  "
                 f"* BH-FDR < 0.05 across {n_tested} traits (LRT).",
                 ha="center",
                 va="bottom",
-                fontsize=8.0,
-                color="#555555",
+                fontsize=5,
             )
             fig.subplots_adjust(
-                left=spec.left_margin,
+                left=32 / 183,
                 right=0.985,
-                top=1.0 - 0.70 / fig_h,
-                bottom=1.04 / fig_h,
+                top=1.0 - 35 / height,
+                bottom=51 / height,
             )
 
             center_x = (axes[1].get_position().x0 + axes[-1].get_position().x1) / 2.0
             fig.text(
                 center_x,
-                axes[1].get_position().y0 - 0.27 / fig_h,
+                axes[1].get_position().y0 - 12 / height,
                 "Component variance (%)",
                 ha="center",
                 va="top",
-                fontsize=9.0,
-                color="#333333",
+                fontsize=6,
             )
 
             pos_a = axes[1].get_position()
@@ -423,19 +395,24 @@ def variance_bar(
             fig.lines.append(
                 Line2D(
                     [div_x, div_x],
-                    [pos_a.y0, pos_a.y1 + 0.22 / fig_h],
+                    [pos_a.y0, pos_a.y1 + 10 / height],
                     transform=fig.transFigure,
-                    color="#D0D5DD",
+                    color=plotting.GRAY,
                     linestyle="--",
-                    linewidth=0.7,
+                    linewidth=0.45,
                 )
             )
 
-            save_figure(fig, out)
+            plotting.save_figure(fig, out)
 
     return {
-        "file_dep": [summary_path, *reml_map.values()],
-        "targets": [Path(f"{out}.{fmt}") for fmt in FORMATS],
+        "file_dep": [
+            Path(__file__),
+            Path(plotting.__file__),
+            summary_path,
+            *reml_map.values(),
+        ],
+        "targets": plotting.figure_paths(out),
         "actions": [
             (create_folder, [out.parent]),
             run,
@@ -450,21 +427,23 @@ def draw_lower_heatmap(
     title: str,
     *,
     signed: bool,
-) -> AxesImage:
+) -> QuadMesh:
     size = len(matrix)
     vals = matrix.to_numpy(dtype=float)
     masked = np.ma.array(vals, mask=np.triu(np.ones((size, size), dtype=bool), k=0))
 
     cmap = STEEL_DIV.copy()
     cmap.set_bad(color="#FFFFFF")
-    img = ax.imshow(masked, vmin=-1.0, vmax=1.0, cmap=cmap, aspect="equal")
+    edges = np.arange(size + 1) - 0.5
+    img = ax.pcolormesh(edges, edges, masked, vmin=-1.0, vmax=1.0, cmap=cmap)
+    ax.set_aspect("equal")
 
     for r in range(1, size):
         for c in range(r):
             v = vals[r, c]
             if np.isnan(v):
                 ax.text(
-                    c, r, "—", ha="center", va="center", color="#999999", fontsize=9.5
+                    c, r, "—", ha="center", va="center", color="#999999", fontsize=6
                 )
                 continue
             ax.text(
@@ -473,8 +452,8 @@ def draw_lower_heatmap(
                 f"{v:+.2f}" if signed else f"{v:.2f}",
                 ha="center",
                 va="center",
-                color="#FFFFFF" if abs(v) > 0.62 else "#1A1A1A",
-                fontsize=9.5,
+                color="#FFFFFF" if abs(v) > 0.62 else "black",
+                fontsize=6,
                 fontweight="bold" if abs(v) >= 0.40 else "normal",
             )
 
@@ -482,21 +461,20 @@ def draw_lower_heatmap(
     ax.set_yticks(np.arange(1, size))
     ax.set_xticklabels(
         matrix.columns[:-1].tolist(),
-        fontsize=9.5,
+        fontsize=6,
         rotation=22,
         ha="right",
-        color="#1A1A1A",
     )
-    ax.set_yticklabels(matrix.index[1:].tolist(), fontsize=9.5, color="#1A1A1A")
+    ax.set_yticklabels(matrix.index[1:].tolist(), fontsize=6)
     ax.set_xlim(-0.5, size - 1.5)
     ax.set_ylim(size - 0.5, 0.5)
     ax.set_xticks(np.arange(-0.5, size - 1, 1), minor=True)
     ax.set_yticks(np.arange(0.5, size, 1), minor=True)
-    ax.grid(which="minor", color="#FFFFFF", linewidth=1.6)
+    ax.grid(which="minor", color="#FFFFFF", linewidth=1)
     ax.tick_params(which="both", length=0)
     for spine in ax.spines.values():
         spine.set_visible(False)
-    ax.set_title(title, fontsize=10.5, color="#111111", pad=10)
+    ax.set_title(title, fontsize=6.5, pad=6)
     return img
 
 
@@ -519,11 +497,9 @@ def collinearity(
         vc_cor = variance.median_vc_correlation(vc_cor_paths, spec.collinearity_terms)
         n_traits = len(summaries)
 
-        with PLOT_LOCK:
-            configure_mpl()
-            fig, (ax_left, ax_right) = plt.subplots(
-                1, 2, figsize=(11.0, 5.2), gridspec_kw={"wspace": 0.24}
-            )
+        with plotting.PLOT_LOCK, mpl.rc_context(plotting.STYLE):
+            fig = Figure(figsize=(183 / 25.4, 90 / 25.4))
+            ax_left, ax_right = fig.subplots(1, 2, gridspec_kw={"wspace": 0.24})
             img = draw_lower_heatmap(
                 ax_left, cosine, "Kernel Cosine Similarity (median)", signed=False
             )
@@ -531,16 +507,19 @@ def collinearity(
                 ax_right, vc_cor, "REML Estimate Correlation (median)", signed=True
             )
 
-            cbar_ax = fig.add_axes((0.30, 0.11, 0.40, 0.025))
+            cbar_ax = fig.add_axes((0.30, 0.13, 0.40, 0.025))
             cbar = fig.colorbar(img, cax=cbar_ax, orientation="horizontal")
+            if cbar.solids is not None:
+                cbar.solids.set_rasterized(False)
+                # Avoid white seams between adjacent colours in PDF viewers.
+                cbar.solids.set_edgecolor("face")
             cbar.set_ticks([-1.0, -0.5, 0.0, 0.5, 1.0])
-            cbar.set_label("Similarity / Correlation", fontsize=9.0, color="#333333")
-            cbar.ax.tick_params(labelsize=8.5)
+            cbar.set_label("Similarity / Correlation", fontsize=6)
+            cbar.ax.tick_params(labelsize=5.5, length=2, pad=2)
 
             fig.suptitle(
                 f"Empirical Collinearity of Variance Components ({spec.tag})",
-                fontsize=12.5,
-                color="#111111",
+                fontsize=7,
                 y=0.96,
             )
             fig.text(
@@ -551,16 +530,15 @@ def collinearity(
                 "correlation.  Bold: |r| ≥ 0.40.",
                 ha="center",
                 va="bottom",
-                fontsize=8.3,
-                color="#444444",
+                fontsize=5.5,
             )
-            fig.subplots_adjust(left=0.11, right=0.96, top=0.86, bottom=0.23)
-            save_figure(fig, out)
+            fig.subplots_adjust(left=0.11, right=0.96, top=0.86, bottom=0.26)
+            plotting.save_figure(fig, out)
 
     file_dep = [p for prefix in grms for p in grm_path(prefix)] + vc_cor_paths
     return {
-        "file_dep": file_dep,
-        "targets": [Path(f"{out}.{fmt}") for fmt in FORMATS],
+        "file_dep": [Path(__file__), Path(plotting.__file__), *file_dep],
+        "targets": plotting.figure_paths(out),
         "actions": [
             (create_folder, [out.parent]),
             run,

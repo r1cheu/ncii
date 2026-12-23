@@ -1,12 +1,11 @@
-import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import matplotlib as mpl
 import matplotlib.lines as mlines
 import matplotlib.patches as mpatches
 import matplotlib.patheffects as path_effects
-import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from doit.tools import create_folder
@@ -15,6 +14,7 @@ from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, MultipleLocator
 from matplotlib.transforms import ScaledTranslation
 
+from ncii import plotting
 from ncii.heterosis import (
     GeneticComponent,
     HeterosisMetric,
@@ -25,19 +25,15 @@ from ncii.traits import GROUP_TITLES, TRAITS
 
 __all__ = ["heterosis_decomposition"]
 
-FORMATS: tuple[str, ...] = ("pdf", "svg", "png")
-PLOT_LOCK = threading.Lock()
-
 PALETTE: dict[str, str] = {
-    "additive": "#2878B5",
-    "dominance": "#DB692D",
-    "covariance": "#72559B",
-    "net": "#171717",
-    "density": "#D6DADD",
-    "interval_95": "#C4E3DD",
-    "interval_80": "#7CC1B5",
-    "interval_50": "#32998A",
-    "text": "#171717",
+    "additive": plotting.BLUE,
+    "dominance": plotting.ORANGE,
+    "covariance": plotting.PURPLE,
+    "net": "black",
+    "density": plotting.GRAY,
+    "interval_95": plotting.LIGHT_BLUE,
+    "interval_80": plotting.MID_BLUE,
+    "interval_50": plotting.BLUE,
     "spine": "#333333",
 }
 
@@ -51,37 +47,19 @@ METRIC_LABELS: dict[HeterosisMetric, str] = {
 PANEL_A_BOUNDS: tuple[float, float] = (-80.0, 180.0)
 
 
-def configure_mpl() -> None:
-    plt.switch_backend("Agg")
-    plt.rcParams.update(
-        {
-            "font.family": "sans-serif",
-            "font.sans-serif": ["Arial", "Helvetica", "Liberation Sans", "DejaVu Sans"],
-            "pdf.fonttype": 42,
-            "ps.fonttype": 42,
-            "svg.fonttype": "none",
-            "font.size": 5.5,
-            "axes.linewidth": 0.5,
-            "axes.labelsize": 6,
-            "axes.labelpad": 3,
-            "text.color": PALETTE["text"],
-            "axes.labelcolor": PALETTE["text"],
-            "xtick.major.size": 2.2,
-            "xtick.major.width": 0.5,
-            "xtick.major.pad": 2,
-            "ytick.major.pad": 3,
-        }
-    )
-
-
-def save_figure(figure: Figure, out_prefix: Path, dpi: int = 600) -> None:
-    for fmt in FORMATS:
-        path = Path(f"{out_prefix}.{fmt}")
-        if fmt == "png":
-            figure.savefig(path, dpi=dpi)
-        else:
-            figure.savefig(path)
-    plt.close(figure)
+STYLE = mpl.RcParams(
+    {
+        **plotting.STYLE,
+        "font.size": 5.5,
+        "axes.linewidth": 0.5,
+        "axes.labelsize": 6,
+        "axes.labelpad": 3,
+        "xtick.major.size": 2.2,
+        "xtick.major.width": 0.5,
+        "xtick.major.pad": 2,
+        "ytick.major.pad": 3,
+    }
+)
 
 
 def format_panel_axis(
@@ -174,10 +152,10 @@ def draw_distribution_panel(
                 zorder=2,
             )
 
-        for lower, upper, color, alpha, zorder in (
-            (q025, q975, PALETTE["interval_95"], 0.92, 3),
-            (q10, q90, PALETTE["interval_80"], 0.94, 4),
-            (q25, q75, PALETTE["interval_50"], 0.96, 5),
+        for lower, upper, color, zorder in (
+            (q025, q975, PALETTE["interval_95"], 3),
+            (q10, q90, PALETTE["interval_80"], 4),
+            (q25, q75, PALETTE["interval_50"], 5),
         ):
             left_edge = float(max(lower, x_min))
             right_edge = float(min(upper, x_max))
@@ -189,7 +167,6 @@ def draw_distribution_panel(
                         interval_height,
                         facecolor=color,
                         edgecolor="none",
-                        alpha=alpha,
                         zorder=zorder,
                     )
                 )
@@ -197,8 +174,9 @@ def draw_distribution_panel(
         axis.scatter(
             [float(np.clip(median, x_min, x_max))],
             [y_base + interval_height * 0.5],
-            color="#111111",
-            edgecolors="none",
+            color="black",
+            edgecolors="white",
+            linewidths=0.35,
             s=6,
             zorder=6,
         )
@@ -451,11 +429,9 @@ def heterosis_decomposition(
         width = 183 / 25.4 * 72
         panel_height = 20 * len(traits)
         height = 2 * panel_height + 106
-        with PLOT_LOCK, plt.rc_context():
-            configure_mpl()
-            figure, panels = plt.subplots(
-                2, 2, figsize=(width / 72, height / 72), facecolor="white"
-            )
+        with plotting.PLOT_LOCK, mpl.rc_context(STYLE):
+            figure = Figure(figsize=(width / 72, height / 72))
+            panels = figure.subplots(2, 2)
             figure.subplots_adjust(
                 wspace=0.16,
                 hspace=53 / panel_height,
@@ -469,7 +445,9 @@ def heterosis_decomposition(
             )
             for panel in (panel_mean, panel_prediction, panel_variance):
                 for row in y_positions[:-1]:
-                    panel.axhline(row - 0.5, color="#D1D5D8", linewidth=0.3, zorder=0)
+                    panel.axhline(
+                        row - 0.5, color=plotting.GRAY, linewidth=0.3, zorder=0
+                    )
             for panel in (panel_distribution, panel_prediction):
                 panel.set_ylim(-0.55, len(traits) - 0.45)
                 panel.set_yticks(y_positions, labels, fontsize=5.5)
@@ -494,11 +472,17 @@ def heterosis_decomposition(
             draw_mean_panel(panel_mean, metric_summary, traits, metric, y_positions)
             draw_prediction_panel(panel_prediction, metric_summary, traits, y_positions)
             draw_variance_panel(panel_variance, percentages, metric, y_positions)
-            save_figure(figure, out)
+            plotting.save_figure(figure, out)
 
     return {
-        "file_dep": [summary_file, Path(variance_path), *trait_files.values()],
-        "targets": [Path(f"{out}.{fmt}") for fmt in FORMATS],
+        "file_dep": [
+            Path(__file__),
+            Path(plotting.__file__),
+            summary_file,
+            Path(variance_path),
+            *trait_files.values(),
+        ],
+        "targets": plotting.figure_paths(out),
         "actions": [
             (create_folder, [out.parent]),
             run,

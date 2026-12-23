@@ -10,26 +10,42 @@ from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from matplotlib.ticker import MaxNLocator
 
+from ncii import plotting
 from ncii.traits import TRAITS
 
 COLUMNS = {
-    "phenotype": ("Phenotype", None),
-    "increasing": ("Trait-increasing allele frequency", "n_additive"),
-    "positive": ("H$^{+}$ (D > 0)", "n_positive"),
-    "negative": ("H$^{-}$ (D < 0)", "n_negative"),
+    "phenotype": ("Phenotype", None, plotting.GREEN),
+    "increasing": ("Trait-increasing allele frequency", "n_additive", plotting.BLUE),
+    "positive": ("H$^{+}$ (D > 0)", "n_positive", plotting.ORANGE),
+    "negative": ("H$^{-}$ (D < 0)", "n_negative", plotting.ORANGE),
 }
 
+STYLE = mpl.RcParams(
+    {
+        **plotting.STYLE,
+        "font.size": 6,
+        "axes.linewidth": 0.55,
+        "mathtext.fontset": "custom",
+        "mathtext.rm": "Arial",
+        "mathtext.it": "Arial:italic",
+        "mathtext.bf": "Arial:bold",
+        "mathtext.cal": "Arial",
+    }
+)
 
-def plot_column(ax: Axes, points: pd.DataFrame, limit: float, fdr: float) -> None:
+
+def plot_column(
+    ax: Axes, points: pd.DataFrame, limit: float, fdr: float, color: str
+) -> None:
     valid = points.dropna(subset=["beta_per_decade"])
-    ax.axvline(0, lw=0.6, color="0.8", zorder=0)
-    ax.hlines(valid.index, valid["ci_low"], valid["ci_high"], "black", lw=0.7)
+    ax.axvline(0, lw=0.6, color=plotting.GRAY, zorder=0)
+    ax.hlines(valid.index, valid["ci_low"], valid["ci_high"], color, lw=0.7)
     ax.scatter(
         valid["beta_per_decade"],
         valid.index,
         s=10,
-        edgecolors="black",
-        facecolors=np.where(valid["p_adj"] < fdr, "black", "white"),
+        edgecolors=color,
+        facecolors=np.where(valid["p_adj"] < fdr, color, "white"),
         linewidths=0.7,
         zorder=3,
     )
@@ -42,7 +58,7 @@ def plot_column(ax: Axes, points: pd.DataFrame, limit: float, fdr: float) -> Non
 
 
 def plot_trends(
-    data: pd.DataFrame, traits: list[str], term: str, fdr: float, target: Path
+    data: pd.DataFrame, traits: list[str], term: str, fdr: float, output_prefix: Path
 ) -> None:
     subset = data.loc[(data["term"] == term) & data["trait"].isin(traits)].copy()
     scaled = subset["measure"] == "phenotype"
@@ -50,19 +66,7 @@ def plot_trends(
     subset.loc[scaled, estimates] = subset.loc[scaled, estimates].div(
         subset.loc[scaled, "pheno_sd"], axis=0
     )
-    with mpl.rc_context(
-        {
-            "font.family": "Arial",
-            "font.size": 6,
-            "axes.linewidth": 0.55,
-            "pdf.fonttype": 42,
-            "mathtext.fontset": "custom",
-            "mathtext.rm": "Arial",
-            "mathtext.it": "Arial:italic",
-            "mathtext.bf": "Arial:bold",
-            "mathtext.cal": "Arial",
-        }
-    ):
+    with plotting.PLOT_LOCK, mpl.rc_context(STYLE):
         height = 110 if len(traits) <= 8 else 168
         fig = Figure(figsize=(183 / 25.4, height / 25.4))
         axes = fig.subplots(2, len(COLUMNS), sharex="col", sharey=True)
@@ -77,7 +81,7 @@ def plot_trends(
         locator = MaxNLocator(
             nbins=1, min_n_ticks=1, steps=[1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
         )
-        for col, (measure, (title, count)) in enumerate(COLUMNS.items()):
+        for col, (measure, (title, count, color)) in enumerate(COLUMNS.items()):
             rows = subset.loc[subset["measure"] == measure]
             maximum = rows[["ci_low", "ci_high"]].abs().max().max()
             limit = locator.tick_values(0, maximum)[-1] if pd.notna(maximum) else 1
@@ -85,7 +89,7 @@ def plot_trends(
                 points = rows.loc[rows["population"] == population].set_index("trait")
                 points = points.reindex(traits).reset_index()
                 ax = axes[row, col]
-                plot_column(ax, points, limit, fdr)
+                plot_column(ax, points, limit, fdr, color)
                 ax.tick_params(labelbottom=True)
                 ax.set_title(
                     title, fontsize=5.5 if measure == "increasing" else 6, pad=3
@@ -165,4 +169,4 @@ def plot_trends(
             bbox_to_anchor=(0.39, 0),
         )
         fig.text(0.6, 3.3 / height, "pp, percentage points", va="center")
-        fig.savefig(target)
+        plotting.save_figure(fig, output_prefix)

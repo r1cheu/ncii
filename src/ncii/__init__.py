@@ -6,6 +6,7 @@ __all__ = [
     "__version__",
     "heterosis",
     "markers",
+    "plotting",
     "prediction",
     "prep",
     "samples",
