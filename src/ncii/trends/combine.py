@@ -6,9 +6,20 @@ from pathlib import Path
 import pandas as pd
 
 from ncii.traits import TRAIT_NAMES, TRAITS
-from ncii.trends import adjust_trends
 
-__all__ = ["combine", "select_traits"]
+from .summary import adjust_trends, summary_path
+
+__all__ = ["combine", "select_traits", "summary_paths"]
+
+
+def summary_paths(
+    root: Path, runs: Mapping[str, Mapping[str, str]]
+) -> dict[str, dict[str, Path]]:
+    """Locate each pinned analysis by population for cross-population checks."""
+    return {
+        population: {name: summary_path(root / path) for name, path in paths.items()}
+        for population, paths in runs.items()
+    }
 
 
 def combine(inputs: Mapping[str, Mapping[str, Path]]) -> pd.DataFrame:

@@ -7,16 +7,28 @@ from typing import Literal
 
 from .formats import read_reml_summary
 
-__all__ = ["Model", "grm_path", "RemlFit"]
+__all__ = ["Model", "model_terms", "grm_path", "RemlFit"]
 
 Model = Literal["A+D", "AA", "Full"]
+
+_KERNELS = ("A", "D")
+_INTERACTIONS: dict[Model, tuple[str, ...]] = {
+    "A+D": (),
+    "AA": ("AA",),
+    "Full": ("AA", "AD", "DD"),
+}
+
+
+def model_terms(model: Model) -> dict[str, str]:
+    """Map genetic component keys to gelex terms in fit order."""
+    terms = {key: f"grm.{key}" for key in _KERNELS}
+    terms.update({key: key for key in _INTERACTIONS[model]})
+    return terms
 
 
 def grm_path(prefix: Path | str) -> list[Path]:
     return [
-        Path(f"{prefix}.{effect}.{ext}")
-        for effect in ("A", "D")
-        for ext in ("bin", "id")
+        Path(f"{prefix}.{effect}.{ext}") for effect in _KERNELS for ext in ("bin", "id")
     ]
 
 
@@ -38,6 +50,10 @@ class RemlFit:
     def summary(self) -> Path:
         return Path(f"{self.prefix}.summary")
 
+    @property
+    def vc_correlation(self) -> Path:
+        return Path(f"{self.prefix}.vc.cor")
+
     def dependencies(self) -> list[Path]:
         grms = grm_path(self.grm[0])
         return [self.phenotype, *grms, *self.fixed, *self.random_discrete]
@@ -47,15 +63,12 @@ class RemlFit:
     ) -> list[str]:
         cmd = ["gelex", "reml", "--pheno", str(self.phenotype), "--out", str(prefix)]
         grm_prefix, model = self.grm
-        a = f"{grm_prefix}.A:g"
-        d = f"{grm_prefix}.D:g"
-        cmd.extend(["--random", a, "--random", d])
-        if model not in ("A+D", "AA", "Full"):
-            raise ValueError(f"Unknown model: {model!r}")
-        if model in ("AA", "Full"):
-            cmd.extend(["--interaction", "AA", a, a])
-        if model == "Full":
-            cmd.extend(["--interaction", "AD", a, d, "--interaction", "DD", d, d])
+        kernels = {key: f"{grm_prefix}.{key}:g" for key in _KERNELS}
+        for kernel in kernels.values():
+            cmd.extend(["--random", kernel])
+        for interaction in _INTERACTIONS[model]:
+            left, right = interaction
+            cmd.extend(["--interaction", interaction, kernels[left], kernels[right]])
         for covar in self.fixed:
             cmd.extend(["--fixed", f"{covar}:q"])
         for effect in self.random_discrete:

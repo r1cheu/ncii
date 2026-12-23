@@ -1,19 +1,21 @@
 """Schedule GRMs, REML fits and profile-likelihood reports."""
 
 import tempfile
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
 
 from doit.tools import create_folder
 
-from ncii.markers import bfile_path
+from ncii.plink import bfile_path
 
 from .formats import read_reml_summary
 from .profile import profile_tables
-from .reml import RemlFit, grm_path
+from .reml import Model, RemlFit, grm_path
+from .summary import variance_table
 
-__all__ = ["grm", "reml_task", "profile_task"]
+__all__ = ["grm", "reml_task", "profile_task", "summary_task"]
 
 
 def grm(
@@ -37,7 +39,7 @@ def grm(
 def reml_task(fit: RemlFit) -> dict[str, Any]:
     return {
         "file_dep": fit.dependencies(),
-        "targets": [fit.summary, Path(f"{fit.prefix}.vc.cor")],
+        "targets": [fit.summary, fit.vc_correlation],
         "actions": [
             (create_folder, [fit.prefix.parent]),
             fit.command(fit.prefix),
@@ -66,5 +68,25 @@ def profile_task(fit: RemlFit, trait: str, output_prefix: Path) -> dict[str, Any
             (create_folder, [output_prefix.parent]),
             run,
         ],
+        "clean": True,
+    }
+
+
+def summary_task(
+    model: Model,
+    profile_summary: Path,
+    reml_summaries: Mapping[str, Path],
+    output: Path,
+) -> dict[str, Any]:
+    """Compute H² and per-component BH adjustments once before grouping traits."""
+
+    def run() -> None:
+        table = variance_table(profile_summary, reml_summaries, model)
+        table.to_csv(output, sep="\t", index=False)
+
+    return {
+        "file_dep": [profile_summary, *reml_summaries.values()],
+        "targets": [output],
+        "actions": [(create_folder, [output.parent]), run],
         "clean": True,
     }

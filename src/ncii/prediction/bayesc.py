@@ -8,14 +8,16 @@ import gelexy
 import numpy as np
 import pandas as pd
 from bed_reader import open_bed
+from doit.tools import create_folder
 
-from ncii.markers import bfile_path
+from ncii.plink import bfile_path
 
 __all__ = ["train", "predict"]
 
 
 def train(
-    d: Path,
+    prefix: Path,
+    phenotype: Path,
     train_bfile: Path,
     fixed: tuple[Path, ...],
     *,
@@ -23,9 +25,7 @@ def train(
     ridge: tuple[Path, float] | None = None,
 ) -> dict[str, Any]:
     """Fit BayesC using the trait's training genotypes and covariates."""
-    pheno = d / "pheno.tsv"
-    prefix = d / "mcmc"
-    file_dep = [*bfile_path(train_bfile), pheno, *fixed]
+    file_dep = [*bfile_path(train_bfile), phenotype, *fixed]
     cmd = [
         "gelex",
         "mcmc",
@@ -38,7 +38,7 @@ def train(
         "--bfile",
         str(train_bfile),
         "--pheno",
-        str(pheno),
+        str(phenotype),
         "--out",
         str(prefix),
         "--iters",
@@ -66,16 +66,15 @@ def train(
             prefix.with_suffix(".draws.csc"),
             prefix.with_suffix(".id"),
         ],
-        "actions": [cmd],
+        "actions": [(create_folder, [prefix.parent]), cmd],
         "clean": True,
     }
 
 
-def predict(d: Path, bfile: Path) -> dict[str, Any]:
+def predict(prefix: Path, bfile: Path, output: Path) -> dict[str, Any]:
     """Score the prediction cohort using the fitted marker effects and coding."""
-    effect = d / "mcmc.effect"
-    lut = d / "mcmc.lut"
-    output = d / "pred.tsv"
+    effect = prefix.with_suffix(".effect")
+    lut = prefix.with_suffix(".lut")
     return {
         "file_dep": [*bfile_path(bfile), effect, lut],
         "targets": [output],

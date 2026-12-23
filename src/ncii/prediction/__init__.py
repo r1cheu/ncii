@@ -1,5 +1,5 @@
 """Fit and score BayesC models for QTL or genome-wide marker sets."""
 
-from .workflow import tasks
+from .tasks import output_path, tasks
 
-__all__ = ["tasks"]
+__all__ = ["output_path", "tasks"]

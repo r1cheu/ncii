@@ -3,15 +3,12 @@
 from collections.abc import Iterable, Iterator, Mapping
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
 from ncii.traits import source_name
 
-from . import plink
-
-__all__ = ["MarkerMode", "per_trait", "plan", "tasks", "trend_loci", "resolve"]
+__all__ = ["MarkerMode", "per_trait", "plan", "trend_loci", "resolve"]
 
 
 class MarkerMode(StrEnum):
@@ -60,34 +57,6 @@ def output_prefix(out_dir: Path, name: str) -> Path:
 
 def association_file(gwas_dir: Path, trait: str) -> Path:
     return gwas_dir / source_name(trait) / "assoc.gwas.tsv"
-
-
-def tasks(
-    prefixes: Mapping[Path, list[str]],
-    bfile: Path,
-    gwas_dir: Path,
-    *,
-    sample: Path | None,
-    p_kind: str,
-    clump_p1: float,
-    clump_p2: float,
-    threads: int,
-) -> Iterator[dict[str, Any]]:
-    """Run one PLINK clump per set of traits sharing lead SNPs."""
-    for prefix, traits in prefixes.items():
-        yield {
-            "name": prefix.name,
-            **plink.clump(
-                bfile=bfile,
-                assocs=[association_file(gwas_dir, trait) for trait in traits],
-                output_prefix=prefix,
-                sample=sample,
-                p_kind=p_kind,
-                clump_p1=clump_p1,
-                clump_p2=clump_p2,
-                threads=threads,
-            ),
-        }
 
 
 def lead_files(

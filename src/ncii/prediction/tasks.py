@@ -1,22 +1,26 @@
 """Prepare training and scoring marker sets and run BayesC."""
 
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
-from ncii.markers import extract
+from ncii.plink import extract
+from ncii.prep import PreparedTrait
 
 from .bayesc import predict, train
 
-__all__ = ["tasks"]
+__all__ = ["output_path", "tasks"]
+
+
+def output_path(directory: Path) -> Path:
+    return directory / "pred.tsv"
 
 
 def tasks(
-    traits: Iterable[str],
+    prepared: Mapping[str, PreparedTrait],
     out_dir: Path,
     bfile: Path,
     *,
-    covariates: Callable[[Path], tuple[Path, ...]],
     clump: Path | None,
     mcmc: Mapping[str, int],
     threads: int,
@@ -33,10 +37,11 @@ def tasks(
             **extract(bfile, clump, qtl_bfile, sample=sample, threads=threads),
         }
 
-    for trait in traits:
+    for trait, files in prepared.items():
         d = out_dir / trait
+        prefix = d / "mcmc"
         if qtl_bfile is None:
-            train_bfile = d / "pruned"
+            train_bfile = files.pruned
             pred_bfile = d / "genome"
             yield {
                 "basename": "extract_genome",
@@ -56,7 +61,7 @@ def tasks(
                 "basename": "filter_qtl",
                 "name": trait,
                 **extract(
-                    d / "filtered",
+                    files.filtered,
                     pred_bfile.with_suffix(".snps"),
                     train_bfile,
                     threads=threads,
@@ -66,10 +71,17 @@ def tasks(
         yield {
             "basename": "train",
             "name": trait,
-            **train(d, train_bfile, covariates(d), mcmc=mcmc, ridge=ridge),
+            **train(
+                prefix,
+                files.phenotype,
+                train_bfile,
+                files.covariates,
+                mcmc=mcmc,
+                ridge=ridge,
+            ),
         }
         yield {
             "basename": "predict",
             "name": trait,
-            **predict(d, pred_bfile),
+            **predict(prefix, pred_bfile, output_path(d)),
         }

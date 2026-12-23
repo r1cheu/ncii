@@ -9,6 +9,7 @@ import pandas as pd
 from ncii.fdr import adjust_bh
 
 from .formats import read_grm_tril, read_reml_summary
+from .reml import Model, model_terms
 
 __all__ = ["variance_table", "median_kernel_cosine", "median_vc_correlation"]
 
@@ -16,24 +17,20 @@ __all__ = ["variance_table", "median_kernel_cosine", "median_vc_correlation"]
 def variance_table(
     profile_summary: Path,
     reml_summaries: Mapping[str, Path],
-    components: Mapping[str, str],
-) -> tuple[pd.DataFrame, bool]:
+    model: Model,
+) -> pd.DataFrame:
     """Scale estimates and intervals to percentages and adjust across all traits."""
     ci_df = pd.read_table(profile_summary)
     rows: list[dict[str, float | str]] = []
-    has_ridge = False
+    components = model_terms(model)
 
     for trait, summary_path in reml_summaries.items():
         summary = read_reml_summary(summary_path)
         total_var = sum(est.value for est in summary.variances.values())
         trait_ci = ci_df[ci_df["trait"] == trait].set_index("component")
-        ridge_est = summary.variances.get("ridge")
-        has_ridge = has_ridge or (ridge_est is not None)
-
-        row: dict[str, float | str] = {
-            "trait": trait,
-            "ridge": ridge_est.ratio * 100.0 if ridge_est is not None else 0.0,
-        }
+        row: dict[str, float | str] = {"trait": trait}
+        if "ridge" in summary.variances:
+            row["ridge"] = summary.variances["ridge"].ratio * 100.0
         h2 = 0.0
         for key, term in components.items():
             pct = summary.variances[term].ratio * 100.0
@@ -50,7 +47,7 @@ def variance_table(
     table = pd.DataFrame(rows)
     for key in components:
         table[f"{key}_q"] = adjust_bh(table[f"{key}_p"])
-    return table, has_ridge
+    return table
 
 
 def kernel_cosine(grm_prefix: Path) -> pd.DataFrame:
@@ -91,16 +88,14 @@ def median_kernel_cosine(grm_prefixes: Sequence[Path]) -> pd.DataFrame:
     )
 
 
-def median_vc_correlation(
-    vc_cor_paths: Sequence[Path], terms: Sequence[tuple[str, str]]
-) -> pd.DataFrame:
+def median_vc_correlation(vc_cor_paths: Sequence[Path], model: Model) -> pd.DataFrame:
     tables = [
         pd.read_table(path, index_col=0, na_values=["-"]) for path in vc_cor_paths
     ]
     present = set().union(*(t.index for t in tables))
-    active = [(term, label) for term, label in terms if term in present]
-    raw_terms = [term for term, _ in active]
-    labels = [label for _, label in active]
+    terms = {**model_terms(model), "ridge": "ridge", "Residual": "Residual"}
+    labels = [key for key, term in terms.items() if term in present]
+    raw_terms = [terms[key] for key in labels]
 
     stacked = np.stack(
         [

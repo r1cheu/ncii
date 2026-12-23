@@ -5,7 +5,7 @@ from typing import Any
 from ncii import prep
 from ncii.samples import hybrid_samples
 from ncii.traits import group_by_trait
-from ncii.trends import phenotypic, write_summary
+from ncii.trends import phenotypic_task
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -18,7 +18,6 @@ INPUTS = prep.PrepInputs(
 )
 TRAITS: dict[str, int] = CONFIG["traits"]
 GROUP_BY_TRAIT = group_by_trait(CONFIG["trait_groups"])
-SUMMARY = OUT_DIR / "summary.tsv"
 
 
 def task_hybrid_samples() -> dict[str, Any]:
@@ -40,16 +39,10 @@ def task_prep() -> Iterator[dict[str, Any]]:
 
 
 def task_summary() -> dict[str, Any]:
-    observations = {trait: OUT_DIR / trait / "pheno.tsv" for trait in TRAITS}
-
-    def run() -> None:
-        summary = phenotypic.summarize(
-            INPUTS.sample, INPUTS.phenotype, observations, GROUP_BY_TRAIT
-        )
-        write_summary(summary, SAMPLE_LIST, SUMMARY)
-
-    return {
-        "file_dep": [INPUTS.phenotype, INPUTS.sample, *observations.values()],
-        "actions": [run],
-        "targets": [SUMMARY],
-    }
+    return phenotypic_task(
+        {trait: prep.phenotype_path(OUT_DIR / trait) for trait in TRAITS},
+        OUT_DIR,
+        INPUTS.phenotype,
+        SAMPLE_LIST,
+        GROUP_BY_TRAIT,
+    )

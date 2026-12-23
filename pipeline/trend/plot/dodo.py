@@ -5,18 +5,12 @@ import pandas as pd
 import plot
 
 from ncii import plotting
-from ncii.trends.combine import combine, select_traits
+from ncii.trends.combine import combine, select_traits, summary_paths
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
 ROOT_DIR = Path(__file__).resolve().parents[3]
-INPUTS = {
-    population: {
-        analysis: ROOT_DIR / directory / "summary.tsv"
-        for analysis, directory in paths.items()
-    }
-    for population, paths in CONFIG["input"].items()
-}
+INPUTS = summary_paths(ROOT_DIR, CONFIG["input"])
 TERM = CONFIG["selection"]["term"]
 FDR = CONFIG["selection"]["fdr"]
 COMBINED = OUT_DIR / "combined.tsv"

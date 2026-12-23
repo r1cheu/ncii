@@ -1,7 +1,7 @@
 """Select, group and extract markers for prediction and trend analyses."""
 
-from .clump import MarkerMode, per_trait, plan, resolve, tasks, trend_loci
-from .plink import bfile_path, extract
+from .clump import MarkerMode, per_trait, plan, resolve, trend_loci
+from .tasks import tasks
 
 __all__ = [
     "MarkerMode",
@@ -10,6 +10,4 @@ __all__ = [
     "tasks",
     "trend_loci",
     "resolve",
-    "bfile_path",
-    "extract",
 ]

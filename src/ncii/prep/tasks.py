@@ -7,7 +7,15 @@ from doit.tools import create_folder
 
 from . import genotype, phenotype
 
-__all__ = ["PrepInputs", "PrepOptions", "phenotype_tasks", "tasks"]
+__all__ = [
+    "PrepInputs",
+    "PrepOptions",
+    "PreparedTrait",
+    "outputs",
+    "phenotype_path",
+    "phenotype_tasks",
+    "tasks",
+]
 
 
 @dataclass(frozen=True)
@@ -23,13 +31,32 @@ class PrepOptions:
     num_pc: int | None = 5
     include_het: bool = False
 
-    def covariates(self, directory: Path) -> tuple[Path, ...]:
-        paths = []
-        if self.num_pc:
-            paths.append(directory / "pca.eigenvec")
-        if self.include_het:
-            paths.append(directory / "het.het")
-        return tuple(paths)
+
+@dataclass(frozen=True)
+class PreparedTrait:
+    phenotype: Path
+    filtered: Path
+    pruned: Path
+    covariates: tuple[Path, ...]
+
+
+def phenotype_path(directory: Path) -> Path:
+    return directory / "pheno.tsv"
+
+
+def outputs(directory: Path, options: PrepOptions) -> PreparedTrait:
+    """Files produced for one trait, including only enabled covariates."""
+    covariates = []
+    if options.num_pc:
+        covariates.append(directory / "pca.eigenvec")
+    if options.include_het:
+        covariates.append(directory / "het.het")
+    return PreparedTrait(
+        phenotype=phenotype_path(directory),
+        filtered=directory / "filtered",
+        pruned=directory / "pruned",
+        covariates=tuple(covariates),
+    )
 
 
 def phenotype_tasks(
@@ -43,7 +70,7 @@ def phenotype_tasks(
         d = Path(out_dir) / trait
         raw = d / "sample.raw.tsv"
         sample = d / "sample.tsv"
-        observed = d / "pheno.tsv"
+        observed = phenotype_path(d)
         yield {
             "basename": "intersect_sample",
             "name": trait,
@@ -86,12 +113,13 @@ def tasks(
     yield from phenotype_tasks(traits, out_dir, inputs)
     for trait in traits:
         d = Path(out_dir) / trait
+        files = outputs(d, options)
         yield {
             "basename": "filter_geno_count",
             "name": trait,
             **genotype.filter_geno_count(
                 inputs.bfile,
-                d / "filtered",
+                files.filtered,
                 sample=d / "sample.tsv",
                 min_count=options.min_geno_count,
                 threads=threads,
@@ -100,19 +128,19 @@ def tasks(
         yield {
             "basename": "ld_prune",
             "name": trait,
-            **genotype.ld_prune(d / "filtered", d / "pruned", threads=threads),
+            **genotype.ld_prune(files.filtered, files.pruned, threads=threads),
         }
         if options.num_pc:
             yield {
                 "basename": "pca",
                 "name": trait,
                 **genotype.pca(
-                    d / "pruned", d / "pca", num_pc=options.num_pc, threads=threads
+                    files.pruned, d / "pca", num_pc=options.num_pc, threads=threads
                 ),
             }
         if options.include_het:
             yield {
                 "basename": "het",
                 "name": trait,
-                **genotype.het(d / "pruned", d / "het"),
+                **genotype.het(files.pruned, d / "het"),
             }

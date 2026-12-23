@@ -4,6 +4,7 @@ import pytest
 
 from ncii.trends import adjust_trends
 from ncii.trends.combine import combine, select_traits
+from ncii.trends.summary import trend_summary
 
 
 def test_bh_counts_only_observed_tests_per_parent_and_measure():
@@ -114,3 +115,17 @@ def test_combine_rejects_incompatible_parental_summaries(tmp_path, population, t
 
     with pytest.raises(ValueError):
         combine({"WA": {"genetic": path}})
+
+
+@pytest.mark.parametrize(
+    "filename, expected",
+    [("TL_pedigree_confirmed_GSID.list", "TL"), ("v2839_WA_indica.list", "WA")],
+)
+def test_population_comes_from_original_sample_list(tmp_path, filename, expected):
+    results = pd.DataFrame({"term": ["maternal"], "measure": ["gap"], "pvalue": [0.03]})
+    table = trend_summary(results, tmp_path / filename)
+
+    assert table.columns[0] == "population"
+    assert table.at[0, "population"] == expected
+    assert table.at[0, "p_adj"] == pytest.approx(0.03)
+    assert results.columns.tolist() == ["term", "measure", "pvalue"]

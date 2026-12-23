@@ -1,4 +1,4 @@
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -49,7 +49,6 @@ STEEL_DIV = LinearSegmentedColormap.from_list(
 @dataclass(frozen=True)
 class ComponentSpec:
     key: str
-    term: str
     title: str
     color: str
     default_xmax: float
@@ -61,64 +60,32 @@ class ModelSpec:
     tag: str
     h2_formula: str
     components: tuple[ComponentSpec, ...]
-    collinearity_terms: tuple[tuple[str, str], ...]
 
 
-COMP_A = ComponentSpec(
-    "A", "grm.A", "Additive (A)", PALETTE["A"], 100.0, (0, 25, 50, 75, 100)
-)
-COMP_D = ComponentSpec(
-    "D", "grm.D", "Dominance (D)", PALETTE["D"], 25.0, (0, 5, 10, 15, 20, 25)
-)
-COMP_AA = ComponentSpec(
-    "AA", "AA", "Epistasis (A×A)", PALETTE["AA"], 35.0, (0, 10, 20, 30)
-)
-COMP_AD = ComponentSpec(
-    "AD", "AD", "Epistasis (A×D)", PALETTE["AD"], 25.0, (0, 5, 10, 15, 20, 25)
-)
-COMP_DD = ComponentSpec(
-    "DD", "DD", "Epistasis (D×D)", PALETTE["DD"], 25.0, (0, 5, 10, 15, 20, 25)
-)
-
-MODEL_SPECS: dict[Model, ModelSpec] = {
-    "A+D": ModelSpec(
-        tag="A+D",
-        h2_formula="A + D",
-        components=(COMP_A, COMP_D),
-        collinearity_terms=(
-            ("grm.A", "A"),
-            ("grm.D", "D"),
-            ("ridge", "Ridge"),
-            ("Residual", "Residual"),
-        ),
+COMPONENTS = {
+    "A": ComponentSpec("A", "Additive (A)", PALETTE["A"], 100.0, (0, 25, 50, 75, 100)),
+    "D": ComponentSpec(
+        "D", "Dominance (D)", PALETTE["D"], 25.0, (0, 5, 10, 15, 20, 25)
     ),
-    "AA": ModelSpec(
-        tag="A+D+AA",
-        h2_formula="A + D + A×A",
-        components=(COMP_A, COMP_D, COMP_AA),
-        collinearity_terms=(
-            ("grm.A", "A"),
-            ("grm.D", "D"),
-            ("AA", "A×A"),
-            ("ridge", "Ridge"),
-            ("Residual", "Residual"),
-        ),
+    "AA": ComponentSpec("AA", "Epistasis (A×A)", PALETTE["AA"], 35.0, (0, 10, 20, 30)),
+    "AD": ComponentSpec(
+        "AD", "Epistasis (A×D)", PALETTE["AD"], 25.0, (0, 5, 10, 15, 20, 25)
     ),
-    "Full": ModelSpec(
-        tag="A+D+AA+AD+DD",
-        h2_formula="A + D + Epistasis",
-        components=(COMP_A, COMP_D, COMP_AA, COMP_AD, COMP_DD),
-        collinearity_terms=(
-            ("grm.A", "A"),
-            ("grm.D", "D"),
-            ("AA", "A×A"),
-            ("AD", "A×D"),
-            ("DD", "D×D"),
-            ("ridge", "Ridge"),
-            ("Residual", "Residual"),
-        ),
+    "DD": ComponentSpec(
+        "DD", "Epistasis (D×D)", PALETTE["DD"], 25.0, (0, 5, 10, 15, 20, 25)
     ),
 }
+TERM_LABELS = {"AA": "A×A", "AD": "A×D", "DD": "D×D", "ridge": "Ridge"}
+
+
+def model_spec(model: Model) -> ModelSpec:
+    keys = variance.model_terms(model)
+    formula = " + ".join(TERM_LABELS.get(key, key) for key in keys)
+    return ModelSpec(
+        tag="+".join(keys),
+        h2_formula="A + D + Epistasis" if model == "Full" else formula,
+        components=tuple(COMPONENTS[key] for key in keys),
+    )
 
 
 def style_bar_axis(ax: Axes) -> None:
@@ -291,24 +258,21 @@ def draw_component_panels(
 
 
 def variance_bar(
-    profile_summary: Path | str,
-    reml_summaries: Mapping[str, Path | str],
+    table_path: Path,
     traits: Sequence[str],
     model: Model,
     output_prefix: Path | str,
     group: str,
 ) -> dict[str, Any]:
     """Build a doit task dict plotting stacked variance bars and 95% profile CIs."""
-    summary_path = Path(profile_summary)
-    reml_map = {trait: Path(path) for trait, path in reml_summaries.items()}
     out = Path(output_prefix)
-    spec = MODEL_SPECS[model]
+    spec = model_spec(model)
     group_title = GROUP_TITLES[group]
 
     def run() -> None:
-        components = {comp.key: comp.term for comp in spec.components}
-        table, has_ridge = variance.variance_table(summary_path, reml_map, components)
-        counts = {key: table[f"{key}_q"].count() for key in components}
+        table = pd.read_table(table_path)
+        has_ridge = "ridge" in table
+        counts = {c.key: table[f"{c.key}_q"].count() for c in spec.components}
         tested = ", ".join(f"{key} = {count}" for key, count in counts.items())
         table = table.set_index("trait").loc[list(traits)].reset_index()
         n = len(table)
@@ -406,8 +370,7 @@ def variance_bar(
         "file_dep": [
             Path(__file__),
             Path(plotting.__file__),
-            summary_path,
-            *reml_map.values(),
+            table_path,
         ],
         "targets": plotting.figure_paths(out),
         "actions": [
@@ -477,22 +440,21 @@ def draw_lower_heatmap(
 
 def collinearity(
     grm_prefixes: Sequence[Path | str],
-    reml_summaries: Sequence[Path | str],
+    vc_cor_paths: Sequence[Path],
     model: Model,
     output_prefix: Path | str,
 ) -> dict[str, Any]:
     """Build a doit task dict plotting kernel cosine and REML correlation heatmaps."""
     grms = [Path(p) for p in grm_prefixes]
-    summaries = [Path(p) for p in reml_summaries]
     out = Path(output_prefix)
-    spec = MODEL_SPECS[model]
-
-    vc_cor_paths = [p.with_suffix(".vc.cor") for p in summaries]
+    spec = model_spec(model)
 
     def run() -> None:
         cosine = variance.median_kernel_cosine(grms)
-        vc_cor = variance.median_vc_correlation(vc_cor_paths, spec.collinearity_terms)
-        n_traits = len(summaries)
+        vc_cor = variance.median_vc_correlation(vc_cor_paths, model).rename(
+            index=TERM_LABELS, columns=TERM_LABELS
+        )
+        n_traits = len(vc_cor_paths)
 
         with plotting.PLOT_LOCK, mpl.rc_context(plotting.STYLE):
             fig = Figure(figsize=(183 / 25.4, 90 / 25.4))
@@ -532,7 +494,7 @@ def collinearity(
             fig.subplots_adjust(left=0.11, right=0.96, top=0.86, bottom=0.26)
             plotting.save_figure(fig, out)
 
-    file_dep = [p for prefix in grms for p in grm_path(prefix)] + vc_cor_paths
+    file_dep = [p for prefix in grms for p in grm_path(prefix)] + list(vc_cor_paths)
     return {
         "file_dep": [Path(__file__), Path(plotting.__file__), *file_dep],
         "targets": plotting.figure_paths(out),

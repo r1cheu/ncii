@@ -6,7 +6,7 @@ from doit import create_after, get_var
 
 from ncii import markers, prediction, prep
 from ncii.traits import group_by_trait
-from ncii.trends import genetic
+from ncii.trends import genetic_tasks
 from ncii.workflow import start_run
 
 if get_var("config") is not None or get_var("sample_list") is not None:
@@ -85,15 +85,19 @@ def task_analysis() -> Iterator[dict[str, Any]]:
     yield from prep.tasks(traits_to_fit, OUT_DIR, inputs, PREP_OPTIONS, threads=THREADS)
     for leads, traits in marker_sets.items():
         yield from prediction.tasks(
-            traits,
+            {trait: prep.outputs(OUT_DIR / trait, PREP_OPTIONS) for trait in traits},
             OUT_DIR,
             BFILE,
-            covariates=PREP_OPTIONS.covariates,
             clump=leads,
             sample=SAMPLE_LIST,
             mcmc=CONFIG["mcmc"],
             threads=THREADS,
         )
-    yield from genetic.tasks(
-        traits_to_fit, OUT_DIR, PHENOTYPE, SAMPLE_LIST, GROUP_BY_TRAIT, f1=F1
+    yield from genetic_tasks(
+        {trait: prediction.output_path(OUT_DIR / trait) for trait in traits_to_fit},
+        OUT_DIR,
+        PHENOTYPE,
+        SAMPLE_LIST,
+        GROUP_BY_TRAIT,
+        f1=F1,
     )

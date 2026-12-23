@@ -10,7 +10,8 @@ import statsmodels.formula.api as smf
 from bed_reader import open_bed
 
 from ncii.samples import hybrid_samples
-from ncii.trends import adjust_trends
+
+from .summary import trend_summary
 
 __all__ = ["Results", "analyze"]
 
@@ -120,8 +121,8 @@ def fit_trend(data: pd.DataFrame, measure: str, term: str) -> dict[str, Any]:
     }
 
 
-def summarize(rates: pd.DataFrame, group_by_trait: Mapping[str, str]) -> pd.DataFrame:
-    """Fit parental trends and adjust p-values across traits per term and measure."""
+def fit_trends(rates: pd.DataFrame, group_by_trait: Mapping[str, str]) -> pd.DataFrame:
+    """Fit each parental trend for all traits and measures."""
     rows = []
     for trait, data in rates.groupby("trait", sort=False):
         info = {
@@ -134,7 +135,7 @@ def summarize(rates: pd.DataFrame, group_by_trait: Mapping[str, str]) -> pd.Data
         for term in PARENTS:
             for measure in ("increasing", "positive", "negative", "gap"):
                 rows.append({**info, **fit_trend(data, measure, term)})
-    return adjust_trends(pd.DataFrame(rows))
+    return pd.DataFrame(rows)
 
 
 @dataclass(frozen=True)
@@ -154,4 +155,5 @@ def analyze(
     """Estimate parental trends at additive and dominance leads per trait."""
     hybrids, years = read_hybrids(sample_list, phenotype)
     rates = calculate_rates(hybrids, loci, bfile, group_by_trait)
-    return Results(years, rates, summarize(rates, group_by_trait))
+    summary = trend_summary(fit_trends(rates, group_by_trait), sample_list)
+    return Results(years, rates, summary)

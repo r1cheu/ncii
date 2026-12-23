@@ -37,12 +37,14 @@ def trait_dir(trait: str) -> Path:
     return OUT_DIR / trait
 
 
+PREPARED = {trait: prep.outputs(trait_dir(trait), PREP_OPTIONS) for trait in TRAITS}
+VARIANCE_TABLES = {model: OUT_DIR / f"variance_{model}.tsv" for model in MODELS}
 FITS = {
     (trait, model): variance.RemlFit(
-        phenotype=trait_dir(trait) / "pheno.tsv",
+        phenotype=PREPARED[trait].phenotype,
         prefix=trait_dir(trait) / f"reml_{model}",
         grm=(trait_dir(trait) / "grm", model),
-        fixed=PREP_OPTIONS.covariates(trait_dir(trait)),
+        fixed=PREPARED[trait].covariates,
         random_discrete=(RIDGE,) if RIDGE is not None else (),
         threads=THREADS,
     )
@@ -61,7 +63,7 @@ def task_grm() -> Iterator[dict[str, Any]]:
         d = trait_dir(trait)
         yield {
             "name": trait,
-            **variance.grm(d / "pruned", d / "grm", threads=THREADS),
+            **variance.grm(PREPARED[trait].pruned, d / "grm", threads=THREADS),
         }
 
 
@@ -100,15 +102,26 @@ def task_summary_profile_ci() -> Iterator[dict[str, Any]]:
         }
 
 
+def task_summary_variance() -> Iterator[dict[str, Any]]:
+    for model, output in VARIANCE_TABLES.items():
+        yield {
+            "name": model,
+            **variance.summary_task(
+                model,
+                OUT_DIR / f"profile_{model}.summary",
+                {trait: FITS[trait, model].summary for trait in TRAITS},
+                output,
+            ),
+        }
+
+
 def task_plot_variance_bar() -> Iterator[dict[str, Any]]:
-    for model in MODELS:
-        reml_summaries = {trait: FITS[trait, model].summary for trait in TRAITS}
+    for model, table in VARIANCE_TABLES.items():
         for group, group_traits in TRAIT_GROUPS.items():
             yield {
                 "name": f"{model}_{group}",
                 **plot.variance_bar(
-                    profile_summary=OUT_DIR / f"profile_{model}.summary",
-                    reml_summaries=reml_summaries,
+                    table_path=table,
                     traits=group_traits,
                     model=model,
                     output_prefix=OUT_DIR / "plots" / f"variance_bar_{model}_{group}",
@@ -120,12 +133,11 @@ def task_plot_variance_bar() -> Iterator[dict[str, Any]]:
 def task_plot_collinearity() -> Iterator[dict[str, Any]]:
     grm_prefixes = [trait_dir(trait) / "grm" for trait in TRAITS]
     for model in MODELS:
-        reml_summaries = [FITS[trait, model].summary for trait in TRAITS]
         yield {
             "name": model,
             **plot.collinearity(
                 grm_prefixes=grm_prefixes,
-                reml_summaries=reml_summaries,
+                vc_cor_paths=[FITS[trait, model].vc_correlation for trait in TRAITS],
                 model=model,
                 output_prefix=OUT_DIR / "plots" / f"collinearity_{model}",
             ),

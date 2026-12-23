@@ -70,10 +70,9 @@ def task_cross_validation() -> Iterator[dict[str, Any]]:
         )
         training = prep.tasks(TRAITS, directory, inputs, PREP_OPTIONS, threads=THREADS)
         models = prediction.tasks(
-            TRAITS,
+            {trait: prep.outputs(directory / trait, PREP_OPTIONS) for trait in TRAITS},
             directory,
             BFILE,
-            covariates=PREP_OPTIONS.covariates,
             clump=None,
             sample=directory / "score.tsv",
             mcmc=CONFIG["mcmc"],
@@ -96,7 +95,8 @@ def task_heterosis() -> Iterator[dict[str, Any]]:
             "name": trait,
             **heterosis.evaluate_cv(
                 predictions={
-                    split: d / trait / "pred.tsv" for split, d in FOLDS.items()
+                    split: prediction.output_path(d / trait)
+                    for split, d in FOLDS.items()
                 },
                 folds=FOLD_LIST,
                 phenotype=PHENOTYPE,

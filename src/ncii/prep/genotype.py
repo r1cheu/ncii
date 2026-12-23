@@ -8,7 +8,7 @@ import pandas as pd
 from bed_reader import open_bed
 from doit.tools import create_folder
 
-from ncii.markers.plink import bfile_path, plink_input
+from ncii.plink import bfile_path, plink_input
 
 __all__ = ["filter_geno_count", "ld_prune", "pca", "het"]
 

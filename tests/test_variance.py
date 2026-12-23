@@ -1,6 +1,7 @@
 import pandas as pd
 import pytest
 
+from ncii.variance import RemlFit, summary_task
 from ncii.variance.formats import Estimate, RemlSummary
 from ncii.variance.profile import profile_tables
 from ncii.variance.summary import variance_table
@@ -11,21 +12,20 @@ def test_each_component_adjusts_only_its_observed_likelihood_ratio_tests(tmp_pat
     summary.write_text(
         "type\tterm\testimate\tse\tratio\n"
         "model\tlogL\t-10\t-\t-\n"
-        "variance\tA\t1\t0.2\t0.5\n"
-        "variance\tD\t1\t0.2\t0.5\n"
+        "variance\tgrm.A\t1\t0.2\t0.5\n"
+        "variance\tgrm.D\t1\t0.2\t0.5\n"
     )
     profile = tmp_path / "profile.tsv"
     profile.write_text(
         "trait\tcomponent\tci_low\tci_high\tpval\n"
-        "first\tA\t0\t2\t0.01\n"
-        "first\tD\t0\t2\t0.01\n"
-        "second\tA\t0\t2\t1\n"
-        "second\tD\t0\t2\tNA\n"
+        "first\tgrm.A\t0\t2\t0.01\n"
+        "first\tgrm.D\t0\t2\t0.01\n"
+        "second\tgrm.A\t0\t2\t1\n"
+        "second\tgrm.D\t0\t2\tNA\n"
     )
 
-    table, _ = variance_table(
-        profile, {"first": summary, "second": summary}, {"A": "A", "D": "D"}
-    )
+    table = variance_table(profile, {"first": summary, "second": summary}, "A+D")
+    assert "ridge" not in table
     by_trait = table.set_index("trait")
 
     assert by_trait.loc["first", "A_q"] == pytest.approx(0.02)
@@ -59,3 +59,47 @@ def test_profile_intervals_respect_zero_boundary_and_exclude_residuals():
     assert table.loc["D", "ci_low"] == 0
     assert table.loc["D", "ci_high"] == pytest.approx(0.392, abs=0.0001)
     assert table.loc["D", "pval"] == 1
+
+
+@pytest.mark.parametrize(
+    "model, interactions",
+    [("A+D", ()), ("AA", ("AA",)), ("Full", ("AA", "AD", "DD"))],
+)
+def test_h2_uses_all_fitted_genetic_terms_and_excludes_ridge_and_residual(
+    tmp_path, model, interactions
+):
+    fit = RemlFit(
+        tmp_path / "pheno.tsv",
+        tmp_path / "reml",
+        grm=(tmp_path / "grm", model),
+        random_discrete=(tmp_path / "ridge",),
+    )
+    command = fit.command(fit.prefix)
+    assert (
+        tuple(
+            command[i + 1] for i, flag in enumerate(command) if flag == "--interaction"
+        )
+        == interactions
+    )
+    terms = ("grm.A", "grm.D", *interactions)
+    residual = 10 - len(terms) - 1
+    fit.summary.write_text(
+        "type\tterm\testimate\tse\tratio\n"
+        "model\tlogL\t-10\t-\t-\n"
+        + "".join(f"variance\t{term}\t1\t0.2\t0.1\n" for term in (*terms, "ridge"))
+        + f"variance\tResidual\t{residual}\t0.2\t{residual / 10}\n"
+    )
+    profile = tmp_path / "profile.tsv"
+    profile.write_text(
+        "trait\tcomponent\tci_low\tci_high\tpval\n"
+        + "".join(f"height\t{term}\t0\t2\t0.01\n" for term in terms)
+    )
+    output = tmp_path / "variance.tsv"
+    task = summary_task(model, profile, {"height": fit.summary}, output)
+    task["actions"][-1]()
+    table = pd.read_table(output)
+    assert table.at[0, "H2"] == 10 * len(terms)
+    assert table.at[0, "ridge"] == 10
+    assert {col for col in table if col.endswith("_q")} == {
+        f"{key}_q" for key in ("A", "D", *interactions)
+    }

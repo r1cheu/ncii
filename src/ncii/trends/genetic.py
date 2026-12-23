@@ -2,15 +2,15 @@
 
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import statsmodels.formula.api as smf
 
 from ncii.traits import TRAIT_NAMES, source_name
-from ncii.trends import adjust_trends, write_summary
 
-__all__ = ["tasks"]
+from .summary import trend_summary
+
+__all__ = ["fit_regressions", "summarize"]
 
 IDS = ["FID", "IID"]
 EFFECTS = ("A", "D")
@@ -52,20 +52,19 @@ def read_hybrids(phenotype: Path, columns: Iterable[str], *, f1: bool) -> pd.Dat
 
 def fit_regressions(
     predictions: Path,
-    years: pd.DataFrame,
-    required_columns: Mapping[str, list[str]],
-    reports: Mapping[str, Path],
-) -> None:
-    """Write each OLS report and its coefficient table for one trait."""
+    phenotype: Path,
+    *,
+    f1: bool,
+) -> Iterator[tuple[str, str, pd.DataFrame]]:
+    """Yield each formula, its OLS report and coefficient table for one trait."""
+    years = read_hybrids(phenotype, F1_YEARS if f1 else PARENT_YEARS, f1=f1)
     pred = pd.read_table(predictions)
     dataset = pred.merge(years, on=IDS, validate="one_to_one")
-    for formula, target in reports.items():
-        data = dataset.dropna(subset=required_columns[formula])
+    for formula, columns in formulas(f1=f1).items():
+        data = dataset.dropna(subset=columns)
         result = smf.ols(formula, data=data).fit()
-        target.write_text(result.summary().as_text())
-        result.summary2().tables[1].assign(n=int(result.nobs)).to_csv(
-            target.with_suffix(".tsv"), sep="\t", index_label="term"
-        )
+        coefficients = result.summary2().tables[1].assign(n=int(result.nobs))
+        yield formula, result.summary().as_text(), coefficients
 
 
 def summarize(
@@ -104,54 +103,4 @@ def summarize(
                     "pheno_sd": pheno_sd[trait],
                 }
             )
-    return adjust_trends(pd.DataFrame(rows))
-
-
-def tasks(
-    traits: Iterable[str],
-    out_dir: Path,
-    phenotype: Path,
-    sample_list: Path,
-    group_by_trait: Mapping[str, str],
-    *,
-    f1: bool,
-) -> Iterator[dict[str, Any]]:
-    """Schedule all regressions and summarize the main effects from their reports."""
-    required_columns = formulas(f1=f1)
-    years = read_hybrids(phenotype, F1_YEARS if f1 else PARENT_YEARS, f1=f1)
-    rhs = summary_rhs(f1=f1)
-    tables = {}
-    for trait in traits:
-        directory = out_dir / trait
-        predictions = directory / "pred.tsv"
-        reports = {
-            formula: directory / f"{formula.replace('*', '×')}.txt"
-            for formula in required_columns
-        }
-        for effect in EFFECTS:
-            tables[trait, effect] = reports[f"{effect} ~ {rhs}"].with_suffix(".tsv")
-        yield {
-            "basename": "regression",
-            "name": trait,
-            "file_dep": [predictions, phenotype],
-            "actions": [
-                (fit_regressions, [predictions, years, required_columns, reports])
-            ],
-            "targets": [
-                *reports.values(),
-                *(path.with_suffix(".tsv") for path in reports.values()),
-            ],
-        }
-
-    target = out_dir / "summary.tsv"
-
-    def run() -> None:
-        summary = summarize(tables, phenotype, sample_list, group_by_trait, f1=f1)
-        write_summary(summary, sample_list, target)
-
-    yield {
-        "basename": "summary",
-        "file_dep": [phenotype, sample_list, *tables.values()],
-        "actions": [run],
-        "targets": [target],
-    }
+    return trend_summary(pd.DataFrame(rows), sample_list)
