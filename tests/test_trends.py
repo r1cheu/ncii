@@ -64,13 +64,13 @@ def test_trend_plots_pool_runs_within_each_parent(tmp_path):
     assert paternal.loc[2, "p_adj"] == pytest.approx(0.2)
 
 
-def test_combine_drops_gap_from_historical_summaries(tmp_path):
+def test_combine_drops_retired_measures_from_historical_summaries(tmp_path):
     path = tmp_path / "summary.tsv"
     pd.DataFrame(
         {
             "trait": "YieldPerPlant",
-            "measure": ["positive", "negative", "gap"] * 2,
-            "term": ["maternal"] * 3 + ["paternal"] * 3,
+            "measure": ["positive", "negative", "gap", "additive", "dominance"] * 2,
+            "term": ["maternal"] * 5 + ["paternal"] * 5,
             "pvalue": 0.1,
         }
     ).to_csv(path, sep="\t", index=False)

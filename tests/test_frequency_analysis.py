@@ -3,7 +3,7 @@ import pandas as pd
 import pytest
 from bed_reader import to_bed
 
-from ncii.trends.heterozygosity import calculate_rates
+from ncii.trends.frequency_analysis import calculate_rates
 
 
 @pytest.fixture

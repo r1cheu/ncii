@@ -4,8 +4,8 @@ from pathlib import Path
 import pytest
 
 from ncii.prep.phenotype import read_trait
+from ncii.samples import hybrid_samples
 from ncii.traits import TRAITS
-from ncii.trends.genetic import read_hybrids
 
 PIPELINE = Path(__file__).resolve().parents[1] / "pipeline"
 
@@ -29,7 +29,9 @@ def test_per_plant_counts_match_by_column_and_by_name_for_hybrids(tmp_path):
     total = "TotalGrainNumber"
     full = "FullGrainNumber"
 
-    hybrids = read_hybrids(phenotype, [total, full], f1=False)
+    samples = tmp_path / "samples.tsv"
+    samples.write_text("FID\tIID\nf\tp\nf\th\n")
+    hybrids = hybrid_samples(samples, phenotype, [total, full])
     assert hybrids[["IID", total, full]].values.tolist() == [["h", 20, 17]]
     for col, expected in [(0, {full: 17}), (1, {total: 20})]:
         values = read_trait(phenotype, col).set_index(["FID", "IID"])

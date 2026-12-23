@@ -1,13 +1,6 @@
-"""Select, group and extract markers for prediction and trend analyses."""
+"""Select lead markers for frequency analysis."""
 
-from .clump import MarkerMode, per_trait, plan, resolve, trend_loci
+from .clump import per_trait, trend_loci
 from .tasks import tasks
 
-__all__ = [
-    "MarkerMode",
-    "per_trait",
-    "plan",
-    "tasks",
-    "trend_loci",
-    "resolve",
-]
+__all__ = ["per_trait", "tasks", "trend_loci"]

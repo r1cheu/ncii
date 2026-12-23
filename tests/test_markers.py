@@ -1,40 +1,10 @@
 from ncii import markers
 
 
-def test_qtl_skips_the_group_without_leads_and_preserves_phenotype_columns(tmp_path):
-    traits = {"height": 0, "yield": 1, "width": 2}
-    groups = {"height": "morph", "width": "morph", "yield": "yield"}
-    plan = markers.plan(
-        traits, groups, tmp_path, marker_mode=markers.MarkerMode.QTL, kind="group"
-    )
-    assert plan is not None
-    for prefix, members in plan.items():
-        prefix.parent.mkdir(parents=True, exist_ok=True)
-        if "yield" in members:
-            prefix.with_suffix(".log").write_text("No significant --clump results")
-        else:
-            prefix.with_suffix(".clumps").write_text("ID\nlead1\n")
-
-    active, sets = markers.resolve(plan, traits)
-
-    assert active == {"height": 0, "width": 2}
-    assert [set(members) for members in sets.values()] == [{"height", "width"}]
-
-
-def test_genome_mode_includes_all_traits_without_clump_files(tmp_path):
-    traits = {"height": 0, "yield": 1}
-    plan = markers.plan(traits, {}, tmp_path, marker_mode=markers.MarkerMode.GENOME)
-
-    active, sets = markers.resolve(plan, traits)
-
-    assert active == traits
-    assert set(sets[None]) == {"height", "yield"}
-
-
 def test_per_plant_leads_come_from_the_matching_original_gwas(tmp_path):
     traits = ["TotalGrainNumber", "FullGrainNumber"]
     plan = markers.per_trait(traits, tmp_path)
-    for prefix in plan:
+    for prefix in plan.values():
         prefix.parent.mkdir(parents=True, exist_ok=True)
         prefix.with_suffix(".clumps").write_text("ID\nsnp1\n")
     for source, effect in [("TotalGrainNumber", 4), ("FullGrainNumber", 2)]:
@@ -46,7 +16,11 @@ def test_per_plant_leads_come_from_the_matching_original_gwas(tmp_path):
             f"snp1\tA\tC\t{effect}\t1e-8\t1\t0.2\n"
         )
 
-    loci = markers.trend_loci({"A": plan}, tmp_path)
+    no_leads = markers.per_trait(traits, tmp_path / "D")
+    for prefix in no_leads.values():
+        prefix.parent.mkdir(parents=True, exist_ok=True)
+        prefix.with_suffix(".log").write_text("No significant --clump results")
+    loci = markers.trend_loci({"A": plan, "D": no_leads}, tmp_path)
 
     assert sorted(loci[["trait", "SNP", "BETA_A"]].values.tolist()) == [
         ["FullGrainNumber", "snp1", 2],

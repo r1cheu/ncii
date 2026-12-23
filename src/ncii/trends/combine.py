@@ -45,8 +45,9 @@ def combine(runs: Iterable[Iterable[Path]]) -> pd.DataFrame:
             tables.append(data.assign(run=run))
 
     data = pd.concat(tables, ignore_index=True)
-    # Historical summaries can include retired traits and the H+ minus H- fit.
-    data = data.loc[data["trait"].isin(TRAITS) & (data["measure"] != "gap")]
+    # Keep only current traits and measures when replotting historical summaries.
+    measures = ("phenotype", "increasing", "positive", "negative")
+    data = data.loc[data["trait"].isin(TRAITS) & data["measure"].isin(measures)]
     order = {trait: i for i, trait in enumerate(TRAITS)}
     data = data.sort_values(
         "trait", key=lambda names: names.map(order), kind="stable", ignore_index=True
