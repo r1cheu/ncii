@@ -45,11 +45,11 @@ def test_rates_use_called_loci_for_each_effect_and_hybrid(genotypes):
     assert height["increasing"].to_dict() == {"x": 100, "y": 25}
     assert height["positive"].to_dict() == {"x": 0, "y": 100}
     assert height.loc["x", "negative"] == 100
-    assert height.loc["x", "gap"] == -100
-    assert height.loc["y", ["negative", "gap"]].isna().all()
+    assert pd.isna(height.loc["y", "negative"])
+    assert "gap" not in rates
     absent = rates.query("trait == 'absent'").set_index("IID")
     assert set(absent.index) == {"x", "y"}
-    assert absent[["increasing", "positive", "negative", "gap"]].isna().all().all()
+    assert absent[["increasing", "positive", "negative"]].isna().all().all()
 
 
 def test_reversed_additive_alleles_are_rejected_before_scoring(genotypes):

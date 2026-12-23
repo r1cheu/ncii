@@ -67,7 +67,7 @@ def genetic_tasks(
         summary.to_csv(target, sep="\t", index=False)
 
     yield {
-        "basename": "summary",
+        "basename": "genetic",
         "file_dep": [phenotype, sample_list, *tables.values()],
         "actions": [run],
         "targets": [target],

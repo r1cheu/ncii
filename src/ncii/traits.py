@@ -17,16 +17,16 @@ class Trait:
 
 
 TRAITS = {
-    "FlagLeafLength": Trait("Flag leaf length", "FLL"),
-    "FlagLeafWidth": Trait("Flag leaf width", "FLW"),
-    "PanicleNeckLength": Trait("Panicle neck length", "PNL"),
+    "YieldPerPlant": Trait("Yield per plant", "YD"),
+    "TotalGrainNumberPerPanicle": Trait("Total grains per panicle", "TGNP"),
+    "FullGrainNumberPerPanicle": Trait("Full grains per panicle", "FGNP"),
     "PanicleNumber": Trait("Panicles per plant", "PN"),
     "TotalGrainNumber": Trait("Total grains per plant", "TGN"),
-    "TotalGrainNumberPerPanicle": Trait("Total grains per panicle", "TGNP"),
-    "SeedSettingRate": Trait("Seed-setting rate", "SSR"),
     "FullGrainNumber": Trait("Full grains per plant", "FGN"),
-    "FullGrainNumberPerPanicle": Trait("Full grains per panicle", "FGNP"),
-    "YieldPerPlant": Trait("Yield per plant", "YD"),
+    "SeedSettingRate": Trait("Seed-setting rate", "SSR"),
+    "FlagLeafWidth": Trait("Flag leaf width", "FLW"),
+    "FlagLeafLength": Trait("Flag leaf length", "FLL"),
+    "PanicleNeckLength": Trait("Panicle neck length", "PNL"),
 }
 
 GROUP_TITLES = {

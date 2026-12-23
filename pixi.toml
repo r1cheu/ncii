@@ -9,13 +9,7 @@ version = "0.1.0"
 test = "pytest"
 var-decomp = "doit -f pipeline/variance_decomposition/dodo.py -d ."
 mean-decomp = "doit -f pipeline/mean_decomposition/dodo.py -d ."
-phenotypic-trend = "doit -f pipeline/trend/phenotypic_trend/dodo.py -d ."
-heterozygosity-trend = "doit -f pipeline/trend/heterozygosity_trend/dodo.py -d ."
-plot-trend = "doit -f pipeline/trend/plot/dodo.py -d ."
-
-[tasks.genetic-trend]
-args = [{ arg = "mode", default = "parent" }]
-cmd = "doit -f pipeline/trend/genetic_trend/dodo.py -d . mode={{ mode }}"
+trend = "doit -f pipeline/trend/dodo.py -d ."
 
 [dependencies]
 gelexy = ">=0.2.2,<0.3"

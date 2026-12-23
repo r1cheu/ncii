@@ -1,4 +1,4 @@
-# Run with pixi run genetic-trend f1.
+# Run with pixi run trend mode=f1.
 # sample_list is a tab-separated file with FID and IID column headers.
 [resources]
 total_cores = 24
@@ -10,44 +10,42 @@ bfile = "data/v2839_WA_TL_indica"
 gwas_dir = "data/v2839_indica_WA_TL"
 sample_list = "data/v2839_WA_indica.list"
 
-[params]
+[clump]
+clump_p1 = 1e-05
+clump_p2 = 0.0001
+
+[genetic]
 marker_mode = "qtl" # qtl | genome (LD-pruned SNPs per trait)
-year_mode = "f1"
 min_geno_count = 10
 p_kind = "AD"       # A | D | AD (GWAS P-value column)
 clump_kind = "all"  # all | group (trait_groups) | per-trait
-clump_p1 = 1e-05
-clump_p2 = 0.0001
 pca = 5
 
-[mcmc]
+[genetic.mcmc]
 iters = 50000
 burn_in = 10000
 thin = 10
 
 # Zero-based after IID. F1 lacks PanicleNeckLength and GrainToStrawRatio.
 [traits]
-FlagLeafLength = 4
-FlagLeafWidth = 5
+YieldPerPlant = 3
+TotalGrainNumberPerPanicle = 11
+FullGrainNumberPerPanicle = 10
 PanicleNumber = 6
 TotalGrainNumber = 9
-TotalGrainNumberPerPanicle = 11
-SeedSettingRate = 13
 FullGrainNumber = 8
-FullGrainNumberPerPanicle = 10
-YieldPerPlant = 3
+SeedSettingRate = 13
+FlagLeafWidth = 5
+FlagLeafLength = 4
 
 [trait_groups]
 yield = [
+    "YieldPerPlant",
+    "TotalGrainNumberPerPanicle",
+    "FullGrainNumberPerPanicle",
     "PanicleNumber",
     "TotalGrainNumber",
-    "TotalGrainNumberPerPanicle",
-    "SeedSettingRate",
     "FullGrainNumber",
-    "FullGrainNumberPerPanicle",
-    "YieldPerPlant",
+    "SeedSettingRate",
 ]
-morph = [
-    "FlagLeafLength",
-    "FlagLeafWidth",
-]
+morph = ["FlagLeafWidth", "FlagLeafLength"]

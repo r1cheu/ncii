@@ -14,11 +14,10 @@ from ncii import plotting
 from ncii.traits import TRAITS
 
 COLUMNS = {
-    "phenotype": ("Phenotype", None, plotting.GREEN),
-    "increasing": ("Trait-increasing allele\nfrequency", "n_additive", plotting.BLUE),
-    "positive": ("H$^{+}$ (D > 0)", "n_positive", plotting.ORANGE),
-    "negative": ("H$^{-}$ (D < 0)", "n_negative", plotting.ORANGE),
-    "gap": ("H$^{+}$ − H$^{-}$", None, plotting.ORANGE),
+    "phenotype": ("Phenotype", plotting.GREEN),
+    "increasing": ("Trait-increasing allele\nfrequency", plotting.BLUE),
+    "positive": ("H$^{+}$ (D > 0)", plotting.ORANGE),
+    "negative": ("H$^{-}$ (D < 0)", plotting.ORANGE),
 }
 
 STYLE = mpl.RcParams(
@@ -75,40 +74,19 @@ def plot_trends(data: pd.DataFrame, term: str, fdr: float, output_prefix: Path) 
             right=0.98,
             top=1 - 16 / height,
             bottom=14 / height,
-            wspace=0.43,
+            wspace=0.2,
         )
         locator = MaxNLocator(
             nbins=1, min_n_ticks=1, steps=[1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
         )
-        for col, (measure, (title, count, color)) in enumerate(COLUMNS.items()):
+        for col, (measure, (title, color)) in enumerate(COLUMNS.items()):
             rows = subset.loc[subset["measure"] == measure]
             maximum = rows[["ci_low", "ci_high"]].abs().max().max()
             limit = locator.tick_values(0, maximum)[-1] if pd.notna(maximum) else 1
             points = rows.set_index("trait").reindex(traits).reset_index()
             ax = axes[col]
             plot_column(ax, points, limit, fdr, color)
-            ax.set_title(title, fontsize=5.5 if measure == "increasing" else 6, pad=3)
-            if count:
-                ax.annotate(
-                    "SNPs",
-                    xy=(-0.21, 1),
-                    xycoords="axes fraction",
-                    xytext=(0, 2.5),
-                    textcoords="offset points",
-                    ha="center",
-                    va="bottom",
-                    size=5.5,
-                )
-                for index, n in enumerate(points[count]):
-                    ax.text(
-                        -0.21,
-                        index,
-                        f"{n:.0f}",
-                        transform=ax.get_yaxis_transform(),
-                        ha="center",
-                        va="center",
-                        size=5.5,
-                    )
+            ax.set_title(title, fontsize=6, pad=3)
 
         axes[0].set_yticks(range(len(traits)), [TRAITS[t].label for t in traits])
         fig.text(
@@ -121,7 +99,7 @@ def plot_trends(data: pd.DataFrame, term: str, fdr: float, output_prefix: Path) 
         for start, end, heading in (
             (0, 0, "SD per decade"),
             (1, 1, "Additive QTL (pp per decade)"),
-            (2, 4, "Dominance QTL heterozygosity (pp per decade)"),
+            (2, 3, "Dominance QTL heterozygosity (pp per decade)"),
         ):
             left = axes[start].get_position().x0
             right = axes[end].get_position().x1

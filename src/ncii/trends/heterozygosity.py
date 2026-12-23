@@ -78,7 +78,6 @@ def calculate_rates(
         ):
             data[f"n_{name}"] = len(ids)
             data[name] = het[ids].mean(axis=1) * 100
-        data["gap"] = data["positive"] - data["negative"]
         tables.append(data)
     return pd.concat(tables, ignore_index=True)
 
@@ -131,7 +130,7 @@ def fit_trends(rates: pd.DataFrame, group_by_trait: Mapping[str, str]) -> pd.Dat
             "n_negative": data["n_negative"].iloc[0],
         }
         for term in PARENTS:
-            for measure in ("increasing", "positive", "negative", "gap"):
+            for measure in ("increasing", "positive", "negative"):
                 rows.append({**info, **fit_trend(data, measure, term)})
     return pd.DataFrame(rows)
 

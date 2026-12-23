@@ -30,8 +30,9 @@ def test_each_component_adjusts_only_its_observed_likelihood_ratio_tests(tmp_pat
     assert "A_q" not in table
     path = tmp_path / "variance_A+D.tsv"
     table.to_csv(path, sep="\t", index=False)
-    by_trait = combine([path], "A+D", ["first", "second"]).set_index("trait")
+    by_trait = combine([path], "A+D", ["second", "first"]).set_index("trait")
 
+    assert by_trait.index.tolist() == ["second", "first"]
     assert by_trait.loc["first", "A_q"] == pytest.approx(0.02)
     assert by_trait.loc["second", "A_q"] == 1
     assert by_trait.loc["first", "D_q"] == pytest.approx(0.01)

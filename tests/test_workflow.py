@@ -1,22 +1,59 @@
+import runpy
 import tomllib
+from pathlib import Path
 
+import doit
 import pytest
 
-from ncii import plink, prediction, prep, trends
+from ncii import plink, prediction, prep, trends, workflow
 from ncii.workflow import start_run
 
 
 def test_run_preserves_the_selected_configuration_after_edits(tmp_path):
-    workflow = tmp_path / "pipeline" / "trend" / "genetic_trend"
+    workflow = tmp_path / "pipeline" / "trend"
     workflow.mkdir(parents=True)
-    source = workflow / "parent.toml"
+    source = workflow / "f1.toml"
     source.write_text("[resources]\ntotal_cores = 8\nthreads = 2\n")
 
-    _, output, _ = start_run(str(workflow / "dodo.py"), "parent.toml")
+    _, output, _ = start_run(str(workflow / "dodo.py"), "f1.toml")
     source.write_text("[resources]\ntotal_cores = 16\nthreads = 4\n")
 
     saved = tomllib.loads((output / "config.toml").read_text())
     assert saved["resources"] == {"total_cores": 8, "threads": 2}
+
+
+def test_parental_clumping_shares_thresholds_and_keeps_tests_separate(
+    tmp_path, monkeypatch
+):
+    pipeline = Path(__file__).parents[1] / "pipeline" / "trend"
+    config = {
+        "resources": {"threads": 2},
+        "input": {
+            "phenotype": "pheno.tsv",
+            "sample_list": "samples.tsv",
+            "bfile": "geno",
+            "gwas_dir": "gwas",
+        },
+        "traits": {"YieldPerPlant": 11},
+        "trait_groups": {"yield": ["YieldPerPlant"]},
+        "clump": {"clump_p1": 0.002, "clump_p2": 0.003},
+        "genetic": {"marker_mode": "qtl", "clump_kind": "per-trait", "p_kind": "AD"},
+        "plot": {"fdr": 0.05},
+    }
+    monkeypatch.syspath_prepend(str(pipeline))
+    monkeypatch.setattr(doit, "get_var", lambda name, default=None: default)
+    monkeypatch.setattr(workflow, "start_run", lambda *args: (config, tmp_path, {}))
+    tasks = runpy.run_path(str(pipeline / "dodo.py"))
+
+    clumps = [
+        *tasks["task_genetic_clump"](),
+        *tasks["task_heterozygosity_clump"](),
+    ]
+    assert len({task["targets"][0] for task in clumps}) == 3
+    for task, kind in zip(clumps, ("AD", "A", "D"), strict=True):
+        command = task["actions"][-1]
+        assert f"--clump-p-field P_{kind} " in command
+        assert "--clump-p1 0.002 --clump-p2 0.003" in command
 
 
 @pytest.mark.parametrize("qtl", [False, True], ids=["genome", "qtl"])

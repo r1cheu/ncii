@@ -1,0 +1,61 @@
+# pixi run trend runs all three analyses and plots the parental trends.
+# Select one task with pixi run trend phenotypic, heterozygosity, genetic or plot.
+[resources]
+total_cores = 24
+threads = 2
+
+[input]
+phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
+bfile = "data/pseudo_1127"
+gwas_dir = "data/v8223_indica_WA_TL"
+sample_list = "data/WA_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
+
+[clump]
+clump_p1 = 1e-06
+clump_p2 = 1e-05
+
+[genetic]
+marker_mode = "qtl"      # qtl | genome (LD-pruned SNPs per trait)
+min_geno_count = 10
+p_kind = "AD"            # A | D | AD (GWAS P-value column)
+clump_kind = "per-trait" # all | group (trait_groups) | per-trait
+pca = 5                  # Set to 0 to disable PCA.
+
+[genetic.mcmc]
+iters = 50000
+burn_in = 10000
+thin = 10
+
+[plot]
+fdr = 0.05
+
+# To replot existing results with pixi run trend plot, repeat this section
+# for each run to include in the joint BH adjustment.
+# [[plot.input]]
+# phenotype = "results/trend/<run>/phenotypic"
+# heterozygosity = "results/trend/<run>/heterozygosity"
+
+# Zero-based column indices after IID.
+[traits]
+YieldPerPlant = 11
+TotalGrainNumberPerPanicle = 14
+FullGrainNumberPerPanicle = 15
+PanicleNumber = 6
+TotalGrainNumber = 16
+FullGrainNumber = 18
+SeedSettingRate = 13
+FlagLeafWidth = 5
+FlagLeafLength = 4
+PanicleNeckLength = 3
+
+[trait_groups]
+yield = [
+    "YieldPerPlant",
+    "TotalGrainNumberPerPanicle",
+    "FullGrainNumberPerPanicle",
+    "PanicleNumber",
+    "TotalGrainNumber",
+    "FullGrainNumber",
+    "SeedSettingRate",
+]
+morph = ["FlagLeafWidth", "FlagLeafLength", "PanicleNeckLength"]

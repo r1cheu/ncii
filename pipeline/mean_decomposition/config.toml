@@ -24,29 +24,25 @@ burn_in = 20000
 thin = 5
 
 [traits]
-FlagLeafLength = 4
-FlagLeafWidth = 5
-PanicleNeckLength = 3
+YieldPerPlant = 11
+TotalGrainNumberPerPanicle = 14
+FullGrainNumberPerPanicle = 15
 PanicleNumber = 6
 TotalGrainNumber = 16
-TotalGrainNumberPerPanicle = 14
-SeedSettingRate = 13
 FullGrainNumber = 18
-FullGrainNumberPerPanicle = 15
-YieldPerPlant = 11
+SeedSettingRate = 13
+FlagLeafWidth = 5
+FlagLeafLength = 4
+PanicleNeckLength = 3
 
 [trait_groups]
 yield = [
+    "YieldPerPlant",
+    "TotalGrainNumberPerPanicle",
+    "FullGrainNumberPerPanicle",
     "PanicleNumber",
     "TotalGrainNumber",
-    "TotalGrainNumberPerPanicle",
-    "SeedSettingRate",
     "FullGrainNumber",
-    "FullGrainNumberPerPanicle",
-    "YieldPerPlant",
+    "SeedSettingRate",
 ]
-morph = [
-    "FlagLeafLength",
-    "FlagLeafWidth",
-    "PanicleNeckLength",
-]
+morph = ["FlagLeafWidth", "FlagLeafLength", "PanicleNeckLength"]
