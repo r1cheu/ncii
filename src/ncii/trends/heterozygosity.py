@@ -53,17 +53,13 @@ def calculate_rates(
         geno = pd.DataFrame(
             bed.read(index=(rows, cols)), index=hybrids.index, columns=snps
         )
-    # BETA_A is per GWAS A1 copy. PLINK may swap allele order between files.
+    # The GWAS and BED are separate inputs. BETA_A is per GWAS A1 copy.
     additive = loci.loc[loci["kind"] == "A"].join(alleles, on="SNP")
     aligned = (additive["bed_a1"] == additive["A1"]) & (
         additive["bed_a2"] == additive["A2"]
     )
-    swapped = (additive["bed_a1"] == additive["A2"]) & (
-        additive["bed_a2"] == additive["A1"]
-    )
-    if not (aligned | swapped).all():
-        raise ValueError("Additive lead alleles differ between GWAS and BED")
-    additive["count_a1"] = (additive["BETA_A"] > 0) == aligned
+    if not aligned.all():
+        raise ValueError("Additive lead A1/A2 order differs between GWAS and BED")
     dominance = loci.loc[loci["kind"] == "D"]
     het = geno.eq(1).astype(float).where(geno.notna())
     tables = []
@@ -71,8 +67,9 @@ def calculate_rates(
         data = hybrids.assign(trait=trait)
         a = additive.loc[additive["trait"] == trait].set_index("SNP")
         dosage = geno[a.index].copy()
-        flip = a.index[~a["count_a1"]]
-        dosage[flip] = 2 - dosage[flip]
+        # A2 is the trait-increasing allele when the A1 effect is negative.
+        increasing_a2 = a.index[a["BETA_A"] < 0]
+        dosage[increasing_a2] = 2 - dosage[increasing_a2]
         data["n_additive"] = len(a)
         data["increasing"] = dosage.mean(axis=1) * 50
         effects = dominance.loc[dominance["trait"] == trait].set_index("SNP")["BETA_D"]

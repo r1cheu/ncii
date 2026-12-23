@@ -19,8 +19,8 @@ class TrendTests(unittest.TestCase):
                 "trait": "height",
                 "SNP": ["one", "two", "three", "one", "four"],
                 "kind": ["A", "A", "A", "D", "D"],
-                "A1": ["A", "A", "C", "A", "A"],
-                "A2": ["C", "C", "A", "C", "C"],
+                "A1": "A",
+                "A2": "C",
                 "BETA_A": [1, -1, 1, 1, 1],
                 "BETA_D": [1, 1, 1, 1, -1],
             }
@@ -29,7 +29,7 @@ class TrendTests(unittest.TestCase):
             bfile = Path(directory) / "sample"
             to_bed(
                 bfile.with_suffix(".bed"),
-                np.array([[2, 0, 0, 1], [1, np.nan, 2, np.nan]]),
+                np.array([[2, 0, 2, 1], [1, np.nan, 0, np.nan]]),
                 properties={
                     "fid": hybrids["FID"].tolist(),
                     "iid": hybrids["IID"].tolist(),
@@ -40,7 +40,7 @@ class TrendTests(unittest.TestCase):
                 count_A1=True,
             )
             rates = calculate_rates(hybrids, loci, bfile, ["height", "absent"])
-            # Count A, C, C. For y only two additive leads are called.
+            # Count A, C, A. For y only two additive leads are called.
             self.assertEqual(rates["increasing"][:2].tolist(), [100, 25])
             self.assertEqual(rates["positive"][:2].tolist(), [0, 100])
             self.assertEqual(rates.loc[0, "negative"], 100)
@@ -49,8 +49,8 @@ class TrendTests(unittest.TestCase):
             self.assertTrue(
                 rates.loc[2:, ["increasing", "positive", "negative"]].isna().all().all()
             )
-            loci.loc[0, "A1"] = "T"
-            with self.assertRaisesRegex(ValueError, "alleles differ"):
+            loci.loc[0, ["A1", "A2"]] = ["C", "A"]
+            with self.assertRaisesRegex(ValueError, "A1/A2 order differs"):
                 calculate_rates(hybrids, loci, bfile, ["height"])
 
     def test_selection_depends_only_on_concordant_significant_phenotypes(self):
