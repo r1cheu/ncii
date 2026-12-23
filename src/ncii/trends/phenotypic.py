@@ -9,8 +9,6 @@ import statsmodels.formula.api as smf
 from ncii.samples import hybrid_samples
 from ncii.traits import TRAIT_NAMES, source_name
 
-from .summary import trend_summary
-
 __all__ = ["summarize"]
 
 IDS = ["FID", "IID"]
@@ -53,7 +51,7 @@ def summarize(
     observations: Mapping[str, Path],
     group_by_trait: Mapping[str, str],
 ) -> pd.DataFrame:
-    """Estimate change per decade and adjust across all traits for each parent."""
+    """Estimate phenotypic change per decade for each parent."""
     columns = [*PARENTS, *(f"{term}_breeding_year" for term in TERMS)]
     columns.extend(source_name(trait) for trait in observations)
     hybrids = hybrid_samples(sample_list, phenotype, columns).rename(
@@ -71,4 +69,4 @@ def summarize(
     ]
     summary = pd.concat(fits, ignore_index=True)
     summary["pheno_sd"] = summary["trait"].map(pheno_sd)
-    return trend_summary(summary, sample_list)
+    return summary

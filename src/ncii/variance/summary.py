@@ -6,8 +6,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ncii.fdr import adjust_bh
-
 from .formats import read_grm_tril, read_reml_summary
 from .reml import Model, model_terms
 
@@ -19,7 +17,7 @@ def variance_table(
     reml_summaries: Mapping[str, Path],
     model: Model,
 ) -> pd.DataFrame:
-    """Scale estimates and intervals to percentages and adjust across all traits."""
+    """Report variance percentages, profile intervals and raw LRT p-values."""
     ci_df = pd.read_table(profile_summary)
     rows: list[dict[str, float | str]] = []
     components = model_terms(model)
@@ -44,10 +42,7 @@ def variance_table(
         row["H2"] = h2
         rows.append(row)
 
-    table = pd.DataFrame(rows)
-    for key in components:
-        table[f"{key}_q"] = adjust_bh(table[f"{key}_p"])
-    return table
+    return pd.DataFrame(rows)
 
 
 def kernel_cosine(grm_prefix: Path) -> pd.DataFrame:

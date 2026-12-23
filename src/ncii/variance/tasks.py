@@ -78,7 +78,7 @@ def summary_task(
     reml_summaries: Mapping[str, Path],
     output: Path,
 ) -> dict[str, Any]:
-    """Compute H² and per-component BH adjustments once before grouping traits."""
+    """Write H² and unadjusted component estimates and tests."""
 
     def run() -> None:
         table = variance_table(profile_summary, reml_summaries, model)

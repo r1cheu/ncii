@@ -33,7 +33,6 @@ TRAITS = {
     "SeedSettingRate": Trait("Seed-setting rate", "SSR"),
     "FullGrainNumberPerPlant": Trait("Full grains per plant", "FGN"),
     "FullGrainNumberPerPanicle": Trait("Full grains per panicle", "FGNP"),
-    "GrainToStrawRatio": Trait("Grain-to-straw ratio", "GSR"),
     "YieldPerPlant": Trait("Yield per plant", "YD"),
 }
 

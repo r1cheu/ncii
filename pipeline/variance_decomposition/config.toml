@@ -15,6 +15,11 @@ het = true
 pca = 5  # Set to 0 to disable PCA.
 models = ["A+D", "AA", "Full"]
 
+[plot]
+# Empty uses this run. To replot saved runs with joint BH adjustment, list
+# their result directories here and run pixi run var-decomp plot_variance_bar.
+runs = []
+
 [traits]
 FlagLeafLength = 4
 FlagLeafWidth = 5
@@ -25,7 +30,6 @@ TotalGrainNumberPerPanicle = 14
 SeedSettingRate = 13
 FullGrainNumberPerPlant = 18
 FullGrainNumberPerPanicle = 15
-GrainToStrawRatio = 10
 YieldPerPlant = 11
 
 [trait_groups]
@@ -42,5 +46,4 @@ morph = [
     "FlagLeafLength",
     "FlagLeafWidth",
     "PanicleNeckLength",
-    "GrainToStrawRatio",
 ]

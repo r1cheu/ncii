@@ -8,8 +8,6 @@ import statsmodels.formula.api as smf
 
 from ncii.traits import TRAIT_NAMES, source_name
 
-from .summary import trend_summary
-
 __all__ = ["fit_regressions", "summarize"]
 
 IDS = ["FID", "IID"]
@@ -75,7 +73,7 @@ def summarize(
     *,
     f1: bool,
 ) -> pd.DataFrame:
-    """Collect slopes and adjust p-values across traits for each term and effect."""
+    """Collect slopes and raw p-values for each term and effect."""
     traits = list(dict.fromkeys(trait for trait, effect in tables))
     samples = pd.read_table(sample_list, usecols=IDS)
     phenotypes = read_hybrids(phenotype, traits, f1=f1)
@@ -103,4 +101,4 @@ def summarize(
                     "pheno_sd": pheno_sd[trait],
                 }
             )
-    return trend_summary(pd.DataFrame(rows), sample_list)
+    return pd.DataFrame(rows)

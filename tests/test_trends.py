@@ -3,8 +3,7 @@ import pandas as pd
 import pytest
 
 from ncii.trends import adjust_trends
-from ncii.trends.combine import combine, select_traits
-from ncii.trends.summary import trend_summary
+from ncii.trends.combine import combine
 
 
 def test_bh_counts_only_observed_tests_per_parent_and_measure():
@@ -27,105 +26,47 @@ def test_bh_counts_only_observed_tests_per_parent_and_measure():
     )
 
 
-def test_combine_recalculates_bh_across_yield_and_morph_for_each_population(tmp_path):
-    old = pd.DataFrame(
+def test_combine_recalculates_bh_across_yield_and_morph(tmp_path):
+    data = pd.DataFrame(
         [
-            ("StrawWeight", "morph", 0.0001),
-            ("FullGrainNumber", "yield", 0.001),
-            ("FlagLeafLength", "morph", 0.008),
-            ("FlagLeafWidth", "morph", 0.8),
-            ("GrainToStrawRatio", "morph", 0.8),
-            ("PanicleNeckLength", "morph", 0.8),
-            ("PanicleNumber", "yield", 0.8),
-            ("TotalGrainNumber", "yield", 0.8),
-            ("TotalGrainNumberPerPanicle", "yield", 0.8),
-            ("SeedSettingRate", "yield", 0.8),
-            ("FullGrainNumberPerPanicle", "yield", 0.8),
-            ("YieldPerPlant", "yield", 0.8),
+            ("YieldPerPlant", "yield", "paternal", 0.01),
+            ("FlagLeafLength", "morph", "paternal", 0.08),
+            ("YieldPerPlant", "yield", "maternal", 0.02),
         ],
-        columns=["trait", "group", "pvalue"],
-    ).assign(measure="positive", p_adj=1.0, p_adj_group=1.0, n_tests_group=7)
-    inputs = {}
-    for population in ["WA", "TL"]:
-        path = tmp_path / f"{population}.tsv"
-        data = pd.concat([old.assign(term=t) for t in ["maternal", "paternal"]])
-        if population == "TL":
-            data.loc[data["trait"] == "PanicleNumber", "pvalue"] = np.nan
-        data.assign(population=population).to_csv(path, sep="\t", index=False)
-        inputs[population] = {"heterozygosity": path}
-
-    combined = combine(inputs)
-    paternal = combined.query("term == 'paternal'").set_index(["population", "trait"])
-
-    assert "StrawWeight" not in combined["trait"].values
-    assert {"n_tests_group", "p_adj_group"}.isdisjoint(combined.columns)
-    # The first two ranks after filtering belong to different trait groups.
-    for population, count, grain_q, leaf_q in [
-        ("WA", 11, 0.011, 0.044),
-        ("TL", 10, 0.010, 0.040),
-    ]:
-        results = paternal.loc[population]
-        assert results["n_tests"].eq(count).all()
-        assert results.loc["FullGrainNumberPerPlant", "p_adj"] == pytest.approx(grain_q)
-        assert results.loc["FlagLeafLength", "p_adj"] == pytest.approx(leaf_q)
-    assert pd.isna(paternal.loc[("TL", "PanicleNumber"), "p_adj"])
-
-
-def test_selection_requires_concordant_significant_phenotypes_in_both_populations():
-    wa = pd.DataFrame(
-        {
-            "trait": ["up", "down", "opposite", "wa_only", "tl_only", "missing"],
-            "population": "WA",
-            "term": "paternal",
-            "measure": "phenotype",
-            "beta_per_decade": [1, -1, 1, 1, 1, 1],
-            "p_adj": [0.01, 0.01, 0.01, 0.01, 0.05, 0.01],
-        }
-    )
-    tl = wa.iloc[:5].assign(
-        population="TL",
-        beta_per_decade=[1, -1, -1, 1, 1],
-        p_adj=[0.01, 0.01, 0.01, 0.05, 0.01],
-    )
-    data = pd.concat(
-        [wa, tl, wa.assign(term="maternal"), tl.assign(measure="dominance")]
-    )
-
-    selected = select_traits(data, "paternal", 0.05)
-
-    assert set(selected["trait"]) == {"up", "down"}
-
-
-@pytest.mark.parametrize(
-    "population, terms",
-    [("TL", ["paternal", "maternal"]), ("WA", ["f1"])],
-    ids=["wrong-population", "f1-years"],
-)
-def test_combine_rejects_incompatible_parental_summaries(tmp_path, population, terms):
+        columns=["trait", "group", "term", "pvalue"],
+    ).assign(measure="positive", p_adj=1.0)
     path = tmp_path / "summary.tsv"
-    pd.DataFrame(
-        {
-            "population": population,
-            "term": terms,
-            "trait": "YieldPerPlant",
-            "measure": "additive",
-            "pvalue": 0.01,
-        }
-    ).to_csv(path, sep="\t", index=False)
+    data.to_csv(path, sep="\t", index=False)
 
-    with pytest.raises(ValueError):
-        combine({"WA": {"genetic": path}})
+    combined = combine([[path]])
+    paternal = combined.query("term == 'paternal'").set_index("trait")
+
+    assert paternal.loc["YieldPerPlant", "p_adj"] == pytest.approx(0.02)
+    assert paternal.loc["FlagLeafLength", "p_adj"] == pytest.approx(0.08)
 
 
-@pytest.mark.parametrize(
-    "filename, expected",
-    [("TL_pedigree_confirmed_GSID.list", "TL"), ("v2839_WA_indica.list", "WA")],
-)
-def test_population_comes_from_original_sample_list(tmp_path, filename, expected):
-    results = pd.DataFrame({"term": ["maternal"], "measure": ["gap"], "pvalue": [0.03]})
-    table = trend_summary(results, tmp_path / filename)
+def test_trend_plots_pool_runs_within_each_parent(tmp_path):
+    paths = [tmp_path / "first.tsv", tmp_path / "second.tsv"]
+    for path, p in zip(paths, [0.01, 0.2], strict=True):
+        pd.DataFrame(
+            {
+                "trait": "YieldPerPlant",
+                "measure": "phenotype",
+                "term": ["maternal", "paternal"],
+                "pvalue": [0.8, p],
+            }
+        ).to_csv(path, sep="\t", index=False)
 
-    assert table.columns[0] == "population"
-    assert table.at[0, "population"] == expected
-    assert table.at[0, "p_adj"] == pytest.approx(0.03)
-    assert results.columns.tolist() == ["term", "measure", "pvalue"]
+    combined = combine([[path] for path in paths])
+    paternal = combined.query("term == 'paternal'").set_index("run")
+
+    assert paternal.loc[1, "p_adj"] == pytest.approx(0.02)
+    assert paternal.loc[2, "p_adj"] == pytest.approx(0.2)
+
+
+def test_combine_rejects_f1_years(tmp_path):
+    path = tmp_path / "summary.tsv"
+    pd.DataFrame({"term": ["f1"]}).to_csv(path, sep="\t", index=False)
+
+    with pytest.raises(ValueError, match="parental breeding years"):
+        combine([[path]])

@@ -5,12 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-__all__ = ["read_samples", "read_fam", "hybrid_samples", "population_from_sample_list"]
-
-
-def population_from_sample_list(sample_list: Path) -> str:
-    """Read the WA or TL token from the original sample-list filename."""
-    return next(part for part in sample_list.stem.split("_") if part in {"WA", "TL"})
+__all__ = ["read_samples", "read_fam", "hybrid_samples"]
 
 
 def read_samples(path: Path | str) -> pd.DataFrame:

@@ -33,7 +33,6 @@ TotalGrainNumberPerPanicle = 14
 SeedSettingRate = 13
 FullGrainNumberPerPlant = 18
 FullGrainNumberPerPanicle = 15
-GrainToStrawRatio = 10
 YieldPerPlant = 11
 
 [trait_groups]
@@ -50,5 +49,4 @@ morph = [
     "FlagLeafLength",
     "FlagLeafWidth",
     "PanicleNeckLength",
-    "GrainToStrawRatio",
 ]

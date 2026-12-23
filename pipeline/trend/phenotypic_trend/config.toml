@@ -2,7 +2,7 @@
 total_cores = 4
 threads = 1
 
-# Run one population at a time with pixi run phenotypic-trend.
+# Run with pixi run phenotypic-trend.
 # Only the .fam file is used from the PLINK dataset.
 [input]
 phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
@@ -21,7 +21,6 @@ TotalGrainNumberPerPanicle = 14
 SeedSettingRate = 13
 FullGrainNumberPerPlant = 18
 FullGrainNumberPerPanicle = 15
-GrainToStrawRatio = 10
 YieldPerPlant = 11
 
 [trait_groups]
@@ -38,5 +37,4 @@ morph = [
     "FlagLeafLength",
     "FlagLeafWidth",
     "PanicleNeckLength",
-    "GrainToStrawRatio",
 ]

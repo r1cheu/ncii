@@ -263,6 +263,7 @@ def variance_bar(
     model: Model,
     output_prefix: Path | str,
     group: str,
+    run_id: int,
 ) -> dict[str, Any]:
     """Build a doit task dict plotting stacked variance bars and 95% profile CIs."""
     out = Path(output_prefix)
@@ -274,6 +275,7 @@ def variance_bar(
         has_ridge = "ridge" in table
         counts = {c.key: table[f"{c.key}_q"].count() for c in spec.components}
         tested = ", ".join(f"{key} = {count}" for key, count in counts.items())
+        table = table.loc[table["run"] == run_id]
         table = table.set_index("trait").loc[list(traits)].reset_index()
         n = len(table)
         k = len(spec.components)
@@ -328,7 +330,7 @@ def variance_bar(
                 0.5,
                 4 / height,
                 "LD-pruned, NS coding, IINT. Whiskers show 95% profile likelihood CIs. "
-                f"* BH-FDR < 0.05 (LRT). Traits tested per component ({tested}).",
+                f"* BH-FDR < 0.05 (LRT). Tests per component ({tested}).",
                 ha="center",
                 va="bottom",
                 fontsize=5,

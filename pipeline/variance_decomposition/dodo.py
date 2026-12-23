@@ -7,6 +7,7 @@ import plot
 from doit.tools import create_folder
 
 from ncii import prep, variance
+from ncii.variance.combine import combine
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
@@ -39,6 +40,8 @@ def trait_dir(trait: str) -> Path:
 
 PREPARED = {trait: prep.outputs(trait_dir(trait), PREP_OPTIONS) for trait in TRAITS}
 VARIANCE_TABLES = {model: OUT_DIR / f"variance_{model}.tsv" for model in MODELS}
+PLOT_RUNS = [ROOT_DIR / path for path in CONFIG["plot"]["runs"]] or [OUT_DIR]
+PLOT_DIR = OUT_DIR / "plots"
 FITS = {
     (trait, model): variance.RemlFit(
         phenotype=PREPARED[trait].phenotype,
@@ -115,19 +118,43 @@ def task_summary_variance() -> Iterator[dict[str, Any]]:
         }
 
 
+def task_plot_tables() -> Iterator[dict[str, Any]]:
+    """Write the adjusted values shared by all panels of each model."""
+
+    def write_tables(paths: list[Path], model: variance.Model, target: Path) -> None:
+        combine(paths, model, TRAITS).to_csv(target, sep="\t", index=False)
+
+    for model, table in VARIANCE_TABLES.items():
+        paths = [directory / table.name for directory in PLOT_RUNS]
+        target = PLOT_DIR / table.name
+        yield {
+            "name": model,
+            "file_dep": paths,
+            "targets": [target],
+            "actions": [
+                (create_folder, [PLOT_DIR]),
+                (write_tables, [paths, model, target]),
+            ],
+        }
+
+
 def task_plot_variance_bar() -> Iterator[dict[str, Any]]:
     for model, table in VARIANCE_TABLES.items():
-        for group, group_traits in TRAIT_GROUPS.items():
-            yield {
-                "name": f"{model}_{group}",
-                **plot.variance_bar(
-                    table_path=table,
-                    traits=group_traits,
-                    model=model,
-                    output_prefix=OUT_DIR / "plots" / f"variance_bar_{model}_{group}",
-                    group=group,
-                ),
-            }
+        for run in range(1, len(PLOT_RUNS) + 1):
+            prefix = f"run_{run}_" if len(PLOT_RUNS) > 1 else ""
+            for group, group_traits in TRAIT_GROUPS.items():
+                name = f"{prefix}{model}_{group}"
+                yield {
+                    "name": name,
+                    **plot.variance_bar(
+                        table_path=PLOT_DIR / table.name,
+                        traits=group_traits,
+                        model=model,
+                        output_prefix=PLOT_DIR / f"variance_bar_{name}",
+                        group=group,
+                        run_id=run,
+                    ),
+                }
 
 
 def task_plot_collinearity() -> Iterator[dict[str, Any]]:

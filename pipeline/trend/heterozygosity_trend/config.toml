@@ -2,7 +2,7 @@
 total_cores = 12
 threads = 2
 
-# Run one population at a time with pixi run heterozygosity-trend.
+# Run with pixi run heterozygosity-trend.
 [input]
 phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
 bfile = "data/pseudo_1127"
@@ -28,5 +28,4 @@ morph = [
     "FlagLeafLength",
     "FlagLeafWidth",
     "PanicleNeckLength",
-    "GrainToStrawRatio",
 ]

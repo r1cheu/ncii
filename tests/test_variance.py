@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 
 from ncii.variance import RemlFit, summary_task
+from ncii.variance.combine import combine
 from ncii.variance.formats import Estimate, RemlSummary
 from ncii.variance.profile import profile_tables
 from ncii.variance.summary import variance_table
@@ -26,12 +27,28 @@ def test_each_component_adjusts_only_its_observed_likelihood_ratio_tests(tmp_pat
 
     table = variance_table(profile, {"first": summary, "second": summary}, "A+D")
     assert "ridge" not in table
-    by_trait = table.set_index("trait")
+    assert "A_q" not in table
+    path = tmp_path / "variance_A+D.tsv"
+    table.to_csv(path, sep="\t", index=False)
+    by_trait = combine([path], "A+D", ["first", "second"]).set_index("trait")
 
     assert by_trait.loc["first", "A_q"] == pytest.approx(0.02)
     assert by_trait.loc["second", "A_q"] == 1
     assert by_trait.loc["first", "D_q"] == pytest.approx(0.01)
     assert pd.isna(by_trait.loc["second", "D_q"])
+
+
+def test_variance_plots_adjust_across_runs_from_raw_p_values(tmp_path):
+    paths = [tmp_path / "first.tsv", tmp_path / "second.tsv"]
+    for path, p in zip(paths, [0.01, 0.2], strict=True):
+        pd.DataFrame(
+            {"trait": ["height", "unused"], "A_p": [p, 0.9], "D_p": 0.6, "A_q": 1}
+        ).to_csv(path, sep="\t", index=False)
+
+    result = combine(paths, "A+D", ["height"]).set_index("run")
+
+    assert result.loc[1, "A_q"] == pytest.approx(0.02)
+    assert result.loc[2, "A_q"] == pytest.approx(0.2)
 
 
 def test_profile_intervals_respect_zero_boundary_and_exclude_residuals():
@@ -100,6 +117,6 @@ def test_h2_uses_all_fitted_genetic_terms_and_excludes_ridge_and_residual(
     table = pd.read_table(output)
     assert table.at[0, "H2"] == 10 * len(terms)
     assert table.at[0, "ridge"] == 10
-    assert {col for col in table if col.endswith("_q")} == {
-        f"{key}_q" for key in ("A", "D", *interactions)
+    assert {col for col in table if col.endswith("_p")} == {
+        f"{key}_p" for key in ("A", "D", *interactions)
     }

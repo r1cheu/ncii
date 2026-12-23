@@ -11,8 +11,6 @@ from bed_reader import open_bed
 
 from ncii.samples import hybrid_samples
 
-from .summary import trend_summary
-
 __all__ = ["Results", "analyze"]
 
 IDS = ["FID", "IID"]
@@ -155,5 +153,5 @@ def analyze(
     """Estimate parental trends at additive and dominance leads per trait."""
     hybrids, years = read_hybrids(sample_list, phenotype)
     rates = calculate_rates(hybrids, loci, bfile, group_by_trait)
-    summary = trend_summary(fit_trends(rates, group_by_trait), sample_list)
+    summary = fit_trends(rates, group_by_trait)
     return Results(years, rates, summary)
