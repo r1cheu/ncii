@@ -32,7 +32,7 @@ def test_genome_mode_includes_all_traits_without_clump_files(tmp_path):
 
 
 def test_per_plant_leads_come_from_the_matching_original_gwas(tmp_path):
-    traits = ["TotalGrainNumberPerPlant", "FullGrainNumberPerPlant"]
+    traits = ["TotalGrainNumber", "FullGrainNumber"]
     plan = markers.per_trait(traits, tmp_path)
     for prefix in plan:
         prefix.parent.mkdir(parents=True, exist_ok=True)
@@ -49,6 +49,6 @@ def test_per_plant_leads_come_from_the_matching_original_gwas(tmp_path):
     loci = markers.trend_loci({"A": plan}, tmp_path)
 
     assert sorted(loci[["trait", "SNP", "BETA_A"]].values.tolist()) == [
-        ["FullGrainNumberPerPlant", "snp1", 2],
-        ["TotalGrainNumberPerPlant", "snp1", 4],
+        ["FullGrainNumber", "snp1", 2],
+        ["TotalGrainNumber", "snp1", 4],
     ]

@@ -1,16 +1,9 @@
-"""Analysis order, figure labels and names used in the source data."""
+"""Analysis order and figure labels keyed by phenotype column name."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-__all__ = [
-    "Trait",
-    "TRAITS",
-    "TRAIT_NAMES",
-    "GROUP_TITLES",
-    "group_by_trait",
-    "source_name",
-]
+__all__ = ["Trait", "TRAITS", "GROUP_TITLES", "group_by_trait"]
 
 
 @dataclass(frozen=True)
@@ -28,25 +21,13 @@ TRAITS = {
     "FlagLeafWidth": Trait("Flag leaf width", "FLW"),
     "PanicleNeckLength": Trait("Panicle neck length", "PNL"),
     "PanicleNumber": Trait("Panicles per plant", "PN"),
-    "TotalGrainNumberPerPlant": Trait("Total grains per plant", "TGN"),
+    "TotalGrainNumber": Trait("Total grains per plant", "TGN"),
     "TotalGrainNumberPerPanicle": Trait("Total grains per panicle", "TGNP"),
     "SeedSettingRate": Trait("Seed-setting rate", "SSR"),
-    "FullGrainNumberPerPlant": Trait("Full grains per plant", "FGN"),
+    "FullGrainNumber": Trait("Full grains per plant", "FGN"),
     "FullGrainNumberPerPanicle": Trait("Full grains per panicle", "FGNP"),
     "YieldPerPlant": Trait("Yield per plant", "YD"),
 }
-
-# Phenotype headers, GWAS directories and earlier summaries omit "PerPlant".
-TRAIT_NAMES = {
-    "TotalGrainNumber": "TotalGrainNumberPerPlant",
-    "FullGrainNumber": "FullGrainNumberPerPlant",
-}
-_SOURCE_NAMES = {name: source for source, name in TRAIT_NAMES.items()}
-
-
-def source_name(trait: str) -> str:
-    return _SOURCE_NAMES.get(trait, trait)
-
 
 GROUP_TITLES = {
     "yield": "Yield-related traits",

@@ -7,7 +7,6 @@ import pandas as pd
 import statsmodels.formula.api as smf
 
 from ncii.samples import hybrid_samples
-from ncii.traits import TRAIT_NAMES, source_name
 
 __all__ = ["summarize"]
 
@@ -53,10 +52,8 @@ def summarize(
 ) -> pd.DataFrame:
     """Estimate phenotypic change per decade for each parent."""
     columns = [*PARENTS, *(f"{term}_breeding_year" for term in TERMS)]
-    columns.extend(source_name(trait) for trait in observations)
-    hybrids = hybrid_samples(sample_list, phenotype, columns).rename(
-        columns=TRAIT_NAMES
-    )
+    columns.extend(observations)
+    hybrids = hybrid_samples(sample_list, phenotype, columns)
     # Scale by all target hybrids, including those with missing years.
     pheno_sd = hybrids[list(observations)].std()
     for term in TERMS:

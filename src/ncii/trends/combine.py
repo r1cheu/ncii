@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from ncii.traits import TRAIT_NAMES, TRAITS
+from ncii.traits import TRAITS
 
 from .summary import adjust_trends
 
@@ -45,7 +45,6 @@ def combine(runs: Iterable[Iterable[Path]]) -> pd.DataFrame:
             tables.append(data.assign(run=run))
 
     data = pd.concat(tables, ignore_index=True)
-    data["trait"] = data["trait"].replace(TRAIT_NAMES)
     # Historical summaries can contain traits outside the current analysis.
     data = data.loc[data["trait"].isin(TRAITS)]
     order = {trait: i for i, trait in enumerate(TRAITS)}

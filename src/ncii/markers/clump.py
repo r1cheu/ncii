@@ -6,8 +6,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from ncii.traits import source_name
-
 __all__ = ["MarkerMode", "per_trait", "plan", "trend_loci", "resolve"]
 
 
@@ -56,7 +54,7 @@ def output_prefix(out_dir: Path, name: str) -> Path:
 
 
 def association_file(gwas_dir: Path, trait: str) -> Path:
-    return gwas_dir / source_name(trait) / "assoc.gwas.tsv"
+    return gwas_dir / trait / "assoc.gwas.tsv"
 
 
 def lead_files(

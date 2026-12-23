@@ -17,10 +17,10 @@ clump_p2 = 1e-4
 [trait_groups]
 yield = [
     "PanicleNumber",
-    "TotalGrainNumberPerPlant",
+    "TotalGrainNumber",
     "TotalGrainNumberPerPanicle",
     "SeedSettingRate",
-    "FullGrainNumberPerPlant",
+    "FullGrainNumber",
     "FullGrainNumberPerPanicle",
     "YieldPerPlant",
 ]

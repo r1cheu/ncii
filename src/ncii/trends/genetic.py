@@ -6,8 +6,6 @@ from pathlib import Path
 import pandas as pd
 import statsmodels.formula.api as smf
 
-from ncii.traits import TRAIT_NAMES, source_name
-
 __all__ = ["fit_regressions", "summarize"]
 
 IDS = ["FID", "IID"]
@@ -41,10 +39,10 @@ def formulas(*, f1: bool) -> dict[str, list[str]]:
 
 
 def read_hybrids(phenotype: Path, columns: Iterable[str], *, f1: bool) -> pd.DataFrame:
-    usecols = [*IDS, *(source_name(column) for column in columns)]
+    usecols = [*IDS, *columns]
     if not f1:
         usecols.append("Type")
-    data = pd.read_table(phenotype, usecols=usecols).rename(columns=TRAIT_NAMES)
+    data = pd.read_table(phenotype, usecols=usecols)
     return data if f1 else data.query("Type == 'Hybrid'")
 
 

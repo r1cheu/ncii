@@ -8,7 +8,6 @@ import numpy as np
 import pandas as pd
 
 from ncii.samples import read_fam, read_samples
-from ncii.traits import source_name
 
 from .metrics import BetterParentMode, compute_metrics
 
@@ -76,13 +75,12 @@ def out_of_fold_metrics(
     hybrids = pd.read_table(
         folds, dtype={"FID": str, "IID": str, "Mother": str, "Father": str}
     )
-    column = source_name(trait)
     obs_by_id = pd.read_table(
         phenotype,
-        usecols=["IID", column],
+        usecols=["IID", trait],
         index_col="IID",
-        dtype={"IID": str, column: float},
-    )[column]
+        dtype={"IID": str, trait: float},
+    )[trait]
     frames = []
     splits = hybrids.groupby(["repeat", "fold"])
     for (repeat, fold), pred_path in predictions.items():

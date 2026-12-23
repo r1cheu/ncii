@@ -25,20 +25,20 @@ FlagLeafLength = 4
 FlagLeafWidth = 5
 PanicleNeckLength = 3
 PanicleNumber = 6
-TotalGrainNumberPerPlant = 16
+TotalGrainNumber = 16
 TotalGrainNumberPerPanicle = 14
 SeedSettingRate = 13
-FullGrainNumberPerPlant = 18
+FullGrainNumber = 18
 FullGrainNumberPerPanicle = 15
 YieldPerPlant = 11
 
 [trait_groups]
 yield = [
     "PanicleNumber",
-    "TotalGrainNumberPerPlant",
+    "TotalGrainNumber",
     "TotalGrainNumberPerPanicle",
     "SeedSettingRate",
-    "FullGrainNumberPerPlant",
+    "FullGrainNumber",
     "FullGrainNumberPerPanicle",
     "YieldPerPlant",
 ]

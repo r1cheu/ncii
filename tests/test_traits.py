@@ -9,8 +9,8 @@ def test_per_plant_counts_match_by_column_and_by_name_for_hybrids(tmp_path):
         "f\tp\t11\t15\t4\tParent\n"
         "f\th\t17\t20\t5\tHybrid\n"
     )
-    total = "TotalGrainNumberPerPlant"
-    full = "FullGrainNumberPerPlant"
+    total = "TotalGrainNumber"
+    full = "FullGrainNumber"
 
     hybrids = read_hybrids(phenotype, [total, full], f1=False)
     assert hybrids[["IID", total, full]].values.tolist() == [["h", 20, 17]]
