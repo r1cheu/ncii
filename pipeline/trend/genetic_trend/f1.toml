@@ -1,3 +1,4 @@
+# Run with pixi run genetic-trend f1.
 # sample_list is a tab-separated file with FID and IID column headers.
 [resources]
 total_cores = 24

@@ -1,0 +1,17 @@
+[resources]
+total_cores = 1
+threads = 1
+
+# Reuse the phenotype fits and pin the per-trait GWAS lead analyses.
+[input.WA]
+phenotype = "results/trend/phenotypic_trend/20261222_180224_589709"
+heterozygosity = "results/trend/heterozygosity_trend/20261222_184521_882001"
+
+[input.TL]
+phenotype = "results/trend/phenotypic_trend/20261222_180222_433766"
+heterozygosity = "results/trend/heterozygosity_trend/20261222_184521_882221"
+
+[selection]
+# Main figure only. Both panels must pass this threshold in the same direction.
+term = "paternal"
+fdr = 0.05

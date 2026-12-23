@@ -5,11 +5,11 @@ from typing import Any
 from ncii import prep
 from ncii.samples import hybrid_samples
 from ncii.traits import group_by_trait
-from ncii.trends import phenotypic
+from ncii.trends import phenotypic, write_summary
 from ncii.workflow import start_run
 
 CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
-ROOT_DIR = Path(__file__).resolve().parents[2]
+ROOT_DIR = Path(__file__).resolve().parents[3]
 SAMPLE_LIST = ROOT_DIR / CONFIG["input"]["sample_list"]
 INPUTS = prep.PrepInputs(
     sample=OUT_DIR / "hybrids.tsv",
@@ -46,21 +46,10 @@ def task_summary() -> dict[str, Any]:
         summary = phenotypic.summarize(
             INPUTS.sample, INPUTS.phenotype, observations, GROUP_BY_TRAIT
         )
-        summary.to_csv(SUMMARY, sep="\t", index=False)
+        write_summary(summary, SAMPLE_LIST, SUMMARY)
 
     return {
         "file_dep": [INPUTS.phenotype, INPUTS.sample, *observations.values()],
         "actions": [run],
         "targets": [SUMMARY],
-    }
-
-
-def task_plot() -> dict[str, Any]:
-    from plot import plot_trends
-
-    targets = [OUT_DIR / f"trends.{ext}" for ext in ("pdf", "svg", "png")]
-    return {
-        "file_dep": [SUMMARY, Path(__file__).with_name("plot.py")],
-        "actions": [(plot_trends, [SUMMARY, targets])],
-        "targets": targets,
     }

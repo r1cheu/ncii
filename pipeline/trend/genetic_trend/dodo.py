@@ -6,15 +6,17 @@ from doit import create_after, get_var
 
 from ncii import markers, prediction, prep
 from ncii.traits import group_by_trait
-from ncii.trends import timeline
+from ncii.trends import genetic
 from ncii.workflow import start_run
 
 if get_var("config") is not None or get_var("sample_list") is not None:
-    raise ValueError("Edit pipeline/timeline/config.toml directly before running")
+    raise ValueError("Edit the genetic_trend TOML for the selected mode")
 
-CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__)
-DOIT_CONFIG["default_tasks"] = ["plot"]
-ROOT_DIR = Path(__file__).resolve().parents[2]
+MODE = get_var("mode", "parent")
+CONFIG_NAME = {"parent": "parent.toml", "f1": "f1.toml"}[MODE]
+CONFIG, OUT_DIR, DOIT_CONFIG = start_run(__file__, CONFIG_NAME)
+DOIT_CONFIG["default_tasks"] = ["summary"]
+ROOT_DIR = Path(__file__).resolve().parents[3]
 THREADS = CONFIG["resources"]["threads"]
 
 INPUT = CONFIG["input"]
@@ -92,19 +94,6 @@ def task_analysis() -> Iterator[dict[str, Any]]:
             mcmc=CONFIG["mcmc"],
             threads=THREADS,
         )
-    yield from timeline.tasks(
+    yield from genetic.tasks(
         traits_to_fit, OUT_DIR, PHENOTYPE, SAMPLE_LIST, GROUP_BY_TRAIT, f1=F1
     )
-
-
-def task_plot() -> dict[str, Any]:
-    from plot import plot_scatter
-
-    summary = OUT_DIR / "summary.tsv"
-    targets = [OUT_DIR / "scatter.svg", OUT_DIR / "scatter.png"]
-    return {
-        "task_dep": ["summary"],
-        "file_dep": [summary, Path(__file__).with_name("plot.py")],
-        "actions": [(plot_scatter, [summary, targets])],
-        "targets": targets,
-    }

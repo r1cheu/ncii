@@ -1,4 +1,4 @@
-"""F1 heterozygosity at dominance GWAS leads and trends by parental breeding year."""
+"""F1 allele frequency and heterozygosity at additive and dominance GWAS leads."""
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -38,23 +38,44 @@ def read_hybrids(
 def calculate_rates(
     hybrids: pd.DataFrame, loci: pd.DataFrame, bfile: Path, traits: Iterable[str]
 ) -> pd.DataFrame:
-    """Compute heterozygosity percentages by effect sign and their difference."""
+    """Average allele dosage fractions or heterozygote indicators over called loci."""
     snps = loci["SNP"].unique()
-    with open_bed(bfile.with_suffix(".bed")) as bed:
+    with open_bed(bfile.with_suffix(".bed"), count_A1=True) as bed:
         samples = pd.MultiIndex.from_arrays([bed.fid, bed.iid])
         rows = samples.get_indexer(pd.MultiIndex.from_frame(hybrids[IDS]))
         cols = pd.Index(bed.sid).get_indexer(snps)
         # A missing ID would silently use the last row or column of the BED.
         if (rows < 0).any() or (cols < 0).any():
             raise ValueError("Hybrid or lead SNP missing from the genotype file")
+        alleles = pd.DataFrame(
+            {"bed_a1": bed.allele_1[cols], "bed_a2": bed.allele_2[cols]}, index=snps
+        )
         geno = pd.DataFrame(
             bed.read(index=(rows, cols)), index=hybrids.index, columns=snps
         )
+    # BETA_A is per GWAS A1 copy. PLINK may swap allele order between files.
+    additive = loci.loc[loci["kind"] == "A"].join(alleles, on="SNP")
+    aligned = (additive["bed_a1"] == additive["A1"]) & (
+        additive["bed_a2"] == additive["A2"]
+    )
+    swapped = (additive["bed_a1"] == additive["A2"]) & (
+        additive["bed_a2"] == additive["A1"]
+    )
+    if not (aligned | swapped).all():
+        raise ValueError("Additive lead alleles differ between GWAS and BED")
+    additive["count_a1"] = (additive["BETA_A"] > 0) == aligned
+    dominance = loci.loc[loci["kind"] == "D"]
     het = geno.eq(1).astype(float).where(geno.notna())
     tables = []
     for trait in traits:
-        effects = loci.loc[loci["trait"] == trait].set_index("SNP")["BETA_D"]
         data = hybrids.assign(trait=trait)
+        a = additive.loc[additive["trait"] == trait].set_index("SNP")
+        dosage = geno[a.index].copy()
+        flip = a.index[~a["count_a1"]]
+        dosage[flip] = 2 - dosage[flip]
+        data["n_additive"] = len(a)
+        data["increasing"] = dosage.mean(axis=1) * 50
+        effects = dominance.loc[dominance["trait"] == trait].set_index("SNP")["BETA_D"]
         for name, ids in (
             ("positive", effects.index[effects > 0]),
             ("negative", effects.index[effects < 0]),
@@ -108,11 +129,12 @@ def summarize(rates: pd.DataFrame, group_by_trait: Mapping[str, str]) -> pd.Data
         info = {
             "trait": trait,
             "group": group_by_trait[str(trait)],
+            "n_additive": data["n_additive"].iloc[0],
             "n_positive": data["n_positive"].iloc[0],
             "n_negative": data["n_negative"].iloc[0],
         }
         for term in PARENTS:
-            for measure in ("positive", "negative", "gap"):
+            for measure in ("increasing", "positive", "negative", "gap"):
                 rows.append({**info, **fit_trend(data, measure, term)})
     summary = pd.DataFrame(rows)
     tested = summary.dropna(subset=["pvalue"])
@@ -136,7 +158,7 @@ def analyze(
     bfile: Path,
     group_by_trait: Mapping[str, str],
 ) -> Results:
-    """Estimate parental trends at positive and negative dominance leads per trait."""
+    """Estimate parental trends at additive and dominance leads per trait."""
     hybrids, years = read_hybrids(sample_list, phenotype)
     rates = calculate_rates(hybrids, loci, bfile, group_by_trait)
     return Results(years, rates, summarize(rates, group_by_trait))

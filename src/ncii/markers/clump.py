@@ -9,7 +9,7 @@ import pandas as pd
 
 from . import plink
 
-__all__ = ["MarkerMode", "per_trait", "plan", "tasks", "dominance_loci", "resolve"]
+__all__ = ["MarkerMode", "per_trait", "plan", "tasks", "trend_loci", "resolve"]
 
 
 class MarkerMode(StrEnum):
@@ -118,15 +118,21 @@ def resolve(
     return traits_to_fit, sets
 
 
-def dominance_loci(plan: Mapping[Path, list[str]], gwas_dir: Path) -> pd.DataFrame:
-    """Join each trait's clump leads to its dominance effects and p-values."""
+def trend_loci(
+    plans: Mapping[str, Mapping[Path, list[str]]], gwas_dir: Path
+) -> pd.DataFrame:
+    """Read each GWAS once. A SNP can be a lead in both tests."""
+    leads: dict[str, dict[str, pd.Series]] = {}
+    for kind, plan in plans.items():
+        for markers, (trait,) in lead_files(plan):
+            ids = pd.read_table(markers, usecols=["ID"])["ID"]
+            leads.setdefault(trait, {})[kind] = ids
+
     tables = []
-    for markers, (trait,) in lead_files(plan):
-        ids = pd.read_table(markers, usecols=["ID"])["ID"]
-        assoc = pd.read_table(
-            association_file(gwas_dir, trait), usecols=["SNP", "BETA_D", "P_D"]
-        )
-        leads = assoc.set_index("SNP").loc[ids].reset_index()
-        leads.insert(0, "trait", trait)
-        tables.append(leads)
+    columns = ["SNP", "A1", "A2", "BETA_A", "P_A", "BETA_D", "P_D"]
+    for trait, tests in leads.items():
+        assoc = pd.read_table(association_file(gwas_dir, trait), usecols=columns)
+        for kind, ids in tests.items():
+            selected = assoc.loc[assoc["SNP"].isin(ids)]
+            tables.append(selected.assign(trait=trait, kind=kind))
     return pd.concat(tables, ignore_index=True)

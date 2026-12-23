@@ -1,31 +1,44 @@
 [resources]
-total_cores = 4
-threads = 1
+total_cores = 24
+threads = 2
 
-# Run one population at a time with pixi run phenotypic-trend.
-# Only the .fam file is used from the PLINK dataset.
+# Run with pixi run genetic-trend.
 [input]
 phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
 bfile = "data/pseudo_1127"
+gwas_dir = "data/v8223_indica"
 sample_list = "data/TL_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
 
-# Zero-based column indices after IID, as in timeline/parent.toml.
-# Trait order determines the rows in the summary and figure.
+[params]
+marker_mode = "qtl"      # qtl | genome (LD-pruned SNPs per trait)
+year_mode = "parent"
+min_geno_count = 10
+p_kind = "AD"            # A | D | AD (GWAS P-value column)
+clump_kind = "per-trait" # all | group (trait_groups) | per-trait
+clump_p1 = 1e-06
+clump_p2 = 1e-05
+pca = 5                  # Set to 0 to disable PCA.
+
+[mcmc]
+iters = 50000
+burn_in = 10000
+thin = 10
+
 [traits]
-YieldPerPlant = 11
-FullGrainNumber = 18
-FullGrainNumberPerPanicle = 15
-TotalGrainNumber = 16
-TotalGrainNumberPerPanicle = 14
-SeedSettingRate = 13
-PanicleNumber = 6
 PlantHeight = 0
 PanicleLength = 2
 PanicleNeckLength = 3
 FlagLeafLength = 4
 FlagLeafWidth = 5
+PanicleNumber = 6
 StrawWeight = 9
 GrainToStrawRatio = 10
+YieldPerPlant = 11
+SeedSettingRate = 13
+TotalGrainNumberPerPanicle = 14
+FullGrainNumberPerPanicle = 15
+TotalGrainNumber = 16
+FullGrainNumber = 18
 GrainShape = 19
 HeadingDate = 25
 

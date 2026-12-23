@@ -6,13 +6,16 @@ from typing import Any
 __all__ = ["start_run"]
 
 
-def start_run(dodo: str) -> tuple[dict[str, Any], Path, dict[str, Any]]:
+def start_run(
+    dodo: str, config_name: str = "config.toml"
+) -> tuple[dict[str, Any], Path, dict[str, Any]]:
     workflow = Path(dodo).resolve().parent
-    source = (workflow / "config.toml").read_bytes()
+    pipeline = next(parent for parent in workflow.parents if parent.name == "pipeline")
+    source = (workflow / config_name).read_bytes()
     config = tomllib.loads(source.decode("utf-8"))
 
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    out_dir = workflow.parents[1] / "results" / workflow.name / run_id
+    out_dir = pipeline.parent / "results" / workflow.relative_to(pipeline) / run_id
     out_dir.mkdir(parents=True)
     (out_dir / "config.toml").write_bytes(source)
     print(f"Results: {out_dir}")

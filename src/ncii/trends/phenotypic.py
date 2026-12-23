@@ -29,6 +29,7 @@ def fit_trait(
     return pd.DataFrame(
         {
             "trait": trait,
+            "measure": "phenotype",
             "group": group,
             "term": TERMS,
             "n": len(data),
@@ -54,7 +55,7 @@ def summarize(
     samples = read_samples(sample_list)
     phenotypes = pd.read_table(phenotype)
     hybrids = samples.merge(phenotypes, on=IDS, validate="one_to_one")
-    # As in timeline, scale by all target hybrids, including those with missing years.
+    # Scale by all target hybrids, including those with missing years.
     pheno_sd = hybrids[list(observations)].std()
     for term in TERMS:
         years = hybrids[f"{term}_breeding_year"]

@@ -8,6 +8,8 @@ import pandas as pd
 import statsmodels.formula.api as smf
 from scipy.stats import false_discovery_control
 
+from ncii.trends import write_summary
+
 __all__ = ["tasks"]
 
 IDS = ["FID", "IID"]
@@ -60,7 +62,7 @@ def fit_regressions(
         data = dataset.dropna(subset=required_columns[formula])
         result = smf.ols(formula, data=data).fit()
         target.write_text(result.summary().as_text())
-        result.summary2().tables[1].to_csv(
+        result.summary2().tables[1].assign(n=int(result.nobs)).to_csv(
             target.with_suffix(".tsv"), sep="\t", index_label="term"
         )
 
@@ -90,16 +92,19 @@ def summarize(
                 {
                     "trait": trait,
                     "group": group_by_trait[trait],
-                    "effect": effect,
+                    "measure": "additive" if effect == "A" else "dominance",
                     "term": label,
-                    "beta": row["Coef."],
-                    "se": row["Std.Err."],
+                    "n": int(row["n"]),
+                    "beta_per_decade": 10 * row["Coef."],
+                    "se_per_decade": 10 * row["Std.Err."],
+                    "ci_low": 10 * row["[0.025"],
+                    "ci_high": 10 * row["0.975]"],
                     "pvalue": row["P>|t|"],
                     "pheno_sd": pheno_sd[trait],
                 }
             )
     summary = pd.DataFrame(rows)
-    summary["p_adj"] = summary.groupby(["term", "effect"])["pvalue"].transform(
+    summary["p_adj"] = summary.groupby(["term", "measure"])["pvalue"].transform(
         lambda p: false_discovery_control(p.to_numpy(dtype=float), method="bh")
     )
     return summary
@@ -145,7 +150,7 @@ def tasks(
 
     def run() -> None:
         summary = summarize(tables, phenotype, sample_list, group_by_trait, f1=f1)
-        summary.to_csv(target, sep="\t", index=False)
+        write_summary(summary, sample_list, target)
 
     yield {
         "basename": "summary",

@@ -5,4 +5,3 @@ __pycache__/
 .doit.db*
 results/
 data/
-/pipeline/timeline/config.toml
