@@ -14,9 +14,10 @@ PIPELINE = Path(__file__).resolve().parents[1] / "pipeline"
 def test_pipeline_traits_and_plot_groups_follow_the_shared_order(path):
     config = tomllib.loads(path.read_text())
     traits = list(config["traits"])
-    groups = config["trait_groups"]
     assert traits == [trait for trait in TRAITS if trait in traits]
-    assert groups["yield"] + groups["morph"] == traits
+    if "trait_groups" in config:
+        groups = config["trait_groups"]
+        assert groups["yield"] + groups["morph"] == traits
 
 
 def test_per_plant_counts_match_by_column_and_by_name_for_hybrids(tmp_path):

@@ -2,85 +2,254 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ncii.trends import adjust_trends
-from ncii.trends.combine import combine
+from ncii.trends import posterior
+from ncii.trends.commercial import fit_decade, summarize
+from ncii.trends.posterior import slope_weights
 
 
-def test_bh_counts_only_observed_tests_per_parent_and_measure():
-    summary = pd.DataFrame(
-        [
-            ("maternal", "positive", 0.01),
-            ("maternal", "negative", np.nan),
-            ("maternal", "positive", np.nan),
-            ("maternal", "positive", 1.0),
-            ("paternal", "positive", 0.01),
-        ],
-        columns=["term", "measure", "pvalue"],
-    )
-
-    result = adjust_trends(summary)
-
-    assert result["n_tests"].tolist() == [2, 0, 2, 2, 1]
-    assert result["p_adj"].tolist() == pytest.approx(
-        [0.02, np.nan, np.nan, 1.0, 0.01], nan_ok=True
-    )
-
-
-def test_combine_recalculates_bh_across_yield_and_morph(tmp_path):
+def test_unadjusted_decade_ignores_heterozygosity():
     data = pd.DataFrame(
-        [
-            ("YieldPerPlant", "yield", "paternal", 0.01),
-            ("FlagLeafLength", "morph", "paternal", 0.08),
-            ("YieldPerPlant", "yield", "maternal", 0.02),
-        ],
-        columns=["trait", "group", "term", "pvalue"],
-    ).assign(measure="positive", p_adj=1.0)
-    path = tmp_path / "summary.tsv"
-    data.to_csv(path, sep="\t", index=False)
-
-    combined = combine([[path]])
-    paternal = combined.query("term == 'paternal'").set_index("trait")
-
-    assert paternal.loc["YieldPerPlant", "p_adj"] == pytest.approx(0.02)
-    assert paternal.loc["FlagLeafLength", "p_adj"] == pytest.approx(0.08)
-
-
-def test_trend_plots_pool_runs_within_each_parent(tmp_path):
-    paths = [tmp_path / "first.tsv", tmp_path / "second.tsv"]
-    for path, p in zip(paths, [0.01, 0.2], strict=True):
-        pd.DataFrame(
-            {
-                "trait": "YieldPerPlant",
-                "measure": "phenotype",
-                "term": ["maternal", "paternal"],
-                "pvalue": [0.8, p],
-            }
-        ).to_csv(path, sep="\t", index=False)
-
-    combined = combine([[path] for path in paths])
-    paternal = combined.query("term == 'paternal'").set_index("run")
-
-    assert paternal.loc[1, "p_adj"] == pytest.approx(0.02)
-    assert paternal.loc[2, "p_adj"] == pytest.approx(0.2)
-
-
-def test_combine_drops_retired_measures_from_historical_summaries(tmp_path):
-    path = tmp_path / "summary.tsv"
-    pd.DataFrame(
         {
-            "trait": "YieldPerPlant",
-            "measure": ["positive", "negative", "gap", "additive", "dominance"] * 2,
-            "term": ["maternal"] * 5 + ["paternal"] * 5,
-            "pvalue": 0.1,
+            "approval_year": [1990, 1990, 2000, 2010, 2010, 2020],
+            "genome_het": [np.nan, 25, 26, 28, 29, 30],
+            "phenotype": [3, 4, 2, 1, 2, 5],
         }
-    ).to_csv(path, sep="\t", index=False)
+    )
+    result = fit_decade(data, "phenotype", adjust_het=False)
+    expected = np.polyfit(data.approval_year, data.phenotype, 1)[0] * 10
+    assert result["beta_per_decade"] == pytest.approx(expected)
+    assert result["n"] == len(data)
+    assert not result["het_adjusted"]
+    assert fit_decade(data, "phenotype")["het_adjusted"]
 
-    assert combine([[path]])["measure"].tolist() == ["positive", "negative"] * 2
+
+def test_slope_per_decade_controls_only_for_heterozygosity():
+    rng = np.random.default_rng(42)
+    year = np.repeat(np.arange(1990, 2020, 2), 3)
+    decade = (year - 2000) / 10
+    het = rng.normal(size=len(year)) - decade + 25
+    data = pd.DataFrame({"approval_year": year, "genome_het": het})
+    data["phenotype"] = 2 * decade + 3 * het
+    data.loc[0, "phenotype"] = np.nan
+    data.loc[1, "genome_het"] = np.nan
+    result = fit_decade(data, "phenotype")
+    assert result["beta_per_decade"] == pytest.approx(2)
+    assert result["n"] == len(year) - 2
+    assert result["n_years"] == 15
+    assert (
+        fit_decade(data.assign(phenotype=np.nan), "phenotype")["status"]
+        == "no_observations"
+    )
+    assert fit_decade(data.assign(phenotype=0), "phenotype")["status"] == "constant"
 
 
-def test_combine_rejects_f1_years(tmp_path):
-    path = tmp_path / "summary.tsv"
-    pd.DataFrame({"term": ["f1"]}).to_csv(path, sep="\t", index=False)
+def test_hc3_uses_leverage_and_qtl_keeps_year_clusters():
+    rng = np.random.default_rng(172)
+    year = np.repeat(np.arange(1990, 2012, 2), 4)
+    decade = (year - 2000) / 10
+    het = rng.normal(25, 2, len(year))
+    y = 3 * decade + het + rng.normal(size=len(year)) * (decade + 2)
+    data = pd.DataFrame({"approval_year": year, "genome_het": het, "positive": y})
+    x = np.column_stack([np.ones(len(year)), decade, het])
+    inv = np.linalg.pinv(x)
+    leverage = np.diag(x @ inv)
+    residual = y - x @ (inv @ y)
+    expected = np.linalg.norm(inv[1] * residual / (1 - leverage))
+    for measure in ("phenotype", "GEBV", "GEDD"):
+        data[measure] = y
+        fit = fit_decade(data, measure)
+        assert fit["inference"] == "HC3"
+        assert fit["se_per_decade"] == pytest.approx(expected)
+    assert fit_decade(data, "positive")["inference"] == "year_cluster"
 
-    with pytest.raises(ValueError, match="parental breeding years"):
-        combine([[path]])
+
+@pytest.mark.parametrize("adjust_het", [True, False])
+def test_posterior_slopes_match_individual_draw_regressions(adjust_het):
+    rng = np.random.default_rng(12)
+    samples = pd.DataFrame({"FID": "f", "IID": np.arange(10)})
+    panel = samples.iloc[[4, 2, 9, 1, 0, 6, 8]].assign(
+        approval_year=[1991, 1995, 1995, 2000, 2005, 2010, 2017],
+        genome_het=[20, 21, 19, 21, 18, 16, 18],
+    )
+    encoded = rng.normal(size=(10, 12))
+    coefficients = rng.normal(size=(12, 30))
+    weights = slope_weights(samples, panel, adjust_het=adjust_het)
+    actual = (weights @ encoded) @ coefficients
+    x = np.column_stack([np.ones(len(panel)), (panel.approval_year - 2000) / 10])
+    if adjust_het:
+        x = np.column_stack([x, panel.genome_het])
+    scores = encoded[panel.IID] @ coefficients
+    expected = np.linalg.lstsq(x, scores, rcond=None)[0][1]
+    np.testing.assert_allclose(actual, expected, atol=1e-12)
+    fit = fit_decade(
+        panel.assign(GEBV=scores.mean(axis=1)), "GEBV", adjust_het=adjust_het
+    )
+    assert fit["beta_per_decade"] == pytest.approx(actual.mean())
+
+
+def test_adjustment_separates_panels_measures_and_omits_untested_traits():
+    rng = np.random.default_rng(12)
+    frames = []
+    for panel in ("WA", "TL"):
+        for trait in ("a", "b"):
+            frame = pd.DataFrame(
+                rng.normal(size=(30, 7)),
+                columns=[
+                    "phenotype",
+                    "GEBV",
+                    "GEDD",
+                    "increasing",
+                    "positive",
+                    "negative",
+                    "genome_het",
+                ],
+            )
+            if panel == "WA" and trait == "a":
+                frame["positive"] = np.nan
+            frames.append(
+                frame.assign(
+                    approval_year=np.arange(1990, 2020),
+                    panel=panel,
+                    trait=trait,
+                    n_additive=1,
+                    n_positive=int(frame.positive.notna().any()),
+                    n_negative=1,
+                    pheno_sd=1,
+                )
+            )
+    training = pd.DataFrame({"trait": ["a", "b"], "ncii_f1_sd": 1})
+    summary = summarize(pd.concat(frames, ignore_index=True), training)
+    genetic = summary.loc[summary.measure.isin(["GEBV", "GEDD"])]
+    assert genetic.inference.eq("HC3").all()
+    assert genetic[["pvalue", "p_adj", "se_per_decade"]].notna().all().all()
+    assert genetic.n_tests.eq(2).all()
+    for _, group in genetic.groupby(["panel", "measure"]):
+        p = group.sort_values("pvalue")
+        assert p.p_adj.tolist() == pytest.approx(
+            [min(2 * p.pvalue.iloc[0], p.pvalue.iloc[1]), p.pvalue.iloc[1]]
+        )
+    positive = summary.loc[summary.measure == "positive"]
+    assert positive.n_tests.tolist() == [1, 1, 2, 2]
+    assert np.isnan(positive.p_adj.iloc[0])
+    assert positive.p_adj.iloc[1] == pytest.approx(positive.pvalue.iloc[1])
+    assert summary.loc[summary.measure == "negative", "n_tests"].eq(2).all()
+
+
+def test_supplementary_posterior_intervals_are_separate_from_hc3():
+    slopes = pd.DataFrame(
+        [
+            (panel, trait, True, i, i - 3, i)
+            for panel in ("WA", "TL")
+            for trait in ("a", "b")
+            for i in range(1, 6)
+        ],
+        columns=["panel", "trait", "het_adjusted", "draw", "GEBV", "GEDD"],
+    )
+    genetic = posterior.summarize(slopes)
+    assert len(genetic) == 8
+    assert genetic.n_draws.eq(5).all()
+    a = genetic.loc[genetic.measure == "GEBV"].iloc[0]
+    assert a.beta_per_decade == pytest.approx(0)
+    assert (a.cri_low, a.cri_high) == pytest.approx((-1.9, 1.9))
+    assert a.prob_positive == pytest.approx(0.4)
+    assert genetic.loc[genetic.measure == "GEDD", "prob_positive"].eq(1).all()
+
+
+def test_training_scale_includes_only_the_fitted_hybrids(tmp_path):
+    from ncii.trends.commercial import training_summary
+
+    phenotype = tmp_path / "all.tsv"
+    phenotype.write_text(
+        "FID\tIID\tType\nA\tA\tHybrid\nB\tB\tHybrid\nC\tC\tParent\nD\tD\tNaN\n"
+    )
+    train = tmp_path / "train.tsv"
+    train.write_text("FID\tIID\ttrait\nB\tB\t8\nC\tC\t100\nA\tA\t6\nD\tD\t80\n")
+    summary = training_summary(phenotype, {"trait": train}).iloc[0]
+    assert summary.n_training == 4
+    assert summary.n_untyped == 1
+    assert summary.n_hybrids == 2
+    assert summary.n_parents == 1
+    assert summary.ncii_f1_sd == pytest.approx(np.sqrt(2))
+
+
+def test_projection_uses_training_codes_and_rejects_unaligned_alleles(tmp_path):
+    import gelexy
+    from bed_reader import to_bed
+
+    from ncii.prediction.bayesc import score_genotypes
+
+    modes = gelexy.GeneticMode
+    lut = tmp_path / "train.lut"
+    train = np.array([[0.0, 0.0], [1.0, 2.0], [2.0, 1.0], [0.0, 2.0], [0.0, 1.0]])
+    gelexy.encode(train, modes.A | modes.D, save_lut=lut)
+    effect = tmp_path / "train.effect"
+    effect.write_text(
+        "SNP\tA1\tA2\tBETA_A\tBETA_D\nfirst\tA\tC\t1\t-2\nsecond\tT\tG\t2\t3\n"
+    )
+    target = np.array([[0.0, 2.0], [1.0, 0.0], [2.0, 0.0]])
+    bfile = tmp_path / "target"
+    to_bed(
+        bfile.with_suffix(".bed"),
+        np.column_stack([target[:, 1], target[:, 0]]),
+        properties={
+            "sid": ["second", "first"],
+            "allele_1": ["T", "A"],
+            "allele_2": ["G", "C"],
+        },
+        count_A1=True,
+    )
+    output = tmp_path / "scores.tsv"
+    score_genotypes(bfile, effect, lut, output)
+    scores = pd.read_table(output)
+    encoded = gelexy.encode(target, modes.A | modes.D, lut)
+    np.testing.assert_allclose(scores.A, encoded[modes.A] @ [1, 2])
+    np.testing.assert_allclose(scores.D, encoded[modes.D] @ [-2, 3])
+
+    effect.write_text(effect.read_text().replace("first\tA\tC", "first\tC\tA"))
+    with pytest.raises(ValueError, match="Allele mismatch"):
+        score_genotypes(bfile, effect, lut, output)
+
+
+def test_dated_hybrids_keep_predictions_with_missing_commercial_phenotypes(tmp_path):
+    from bed_reader import to_bed
+
+    from ncii.trends.commercial import observations
+
+    panels = {"WA": tmp_path / "WA.list"}
+    panels["WA"].write_text("FID\tIID\nf\tx\nf\ty\nf\tz\n")
+    phenotype = tmp_path / "commercial.tsv"
+    phenotype.write_text(
+        "FID\tIID\tbreeding_year\tYieldPerPlant\tFlagLeafLength\n"
+        "f\tx\t2001\t12\tNA\nf\ty\t2011\tNA\tNA\nf\tz\tNA\t23\tNA\n"
+    )
+    counts = tmp_path / "genome.scount"
+    counts.write_text("#FID\tIID\tHOM_CT\tHET_CT\nf\ty\t6\t2\nf\tx\t9\t1\nf\tz\t5\t5\n")
+    predictions = {}
+    for trait, value in [("YieldPerPlant", 1), ("FlagLeafLength", 5)]:
+        path = tmp_path / f"{trait}.tsv"
+        path.write_text(f"FID\tIID\tA\tD\nf\ty\t{value}\t-4\nf\tx\t2\t3\n")
+        predictions[trait] = path
+    bfile = tmp_path / "geno"
+    to_bed(
+        bfile.with_suffix(".bed"),
+        np.array([[2.0], [1.0], [0.0]]),
+        properties={
+            "sid": ["snp"],
+            "allele_1": ["A"],
+            "allele_2": ["G"],
+            "fid": ["f"] * 3,
+            "iid": ["x", "y", "z"],
+        },
+    )
+    leads = pd.DataFrame(
+        [["FlagLeafLength", "snp", "A", "G", "D", 0, 1]],
+        columns=["trait", "SNP", "A1", "A2", "kind", "BETA_A", "BETA_D"],
+    )
+    data = observations(leads, bfile, phenotype, panels, predictions, counts)
+    assert data.IID.tolist() == ["x", "y", "x", "y"]
+    assert data.phenotype.notna().sum() == 1
+    assert data.GEBV.tolist() == [2, 1, 2, 5]
+    assert data.GEDD.tolist() == [3, -4, 3, -4]
+    assert data.panel.eq("WA").all()
+    assert data.genome_het.tolist() == [10, 25, 10, 25]
+    assert data.positive.iloc[-1] == 100

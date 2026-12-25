@@ -2,7 +2,6 @@ import runpy
 import tomllib
 from pathlib import Path
 
-import doit
 import pytest
 
 from ncii import plink, prediction, prep, workflow
@@ -24,62 +23,50 @@ def test_run_preserves_the_selected_configuration_after_edits(tmp_path):
     assert saved["resources"] == {"total_cores": 8, "threads": 2}
 
 
-def load_parental_tasks(config, tmp_path, monkeypatch):
+def load_trend_tasks(config, tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(TREND))
-    monkeypatch.setattr(doit, "get_var", lambda name, default=None: default)
     monkeypatch.setattr(workflow, "start_run", lambda *args: (config, tmp_path, {}))
     return runpy.run_path(str(TREND / "dodo.py"))
 
 
-def test_parental_plot_only_uses_phenotypes_and_frequencies(tmp_path, monkeypatch):
+def test_trend_replot_uses_only_the_saved_summary(tmp_path, monkeypatch):
     config = tomllib.loads((TREND / "config.toml").read_text())
-    config["plot"].pop("input", None)
-    tasks = load_parental_tasks(config, tmp_path, monkeypatch)
-    assert "task_genetic" not in tasks
-    combine = tasks["task_combine"]()
-    assert combine["file_dep"] == [
-        tmp_path / analysis / "summary.tsv"
-        for analysis in ("phenotypic", "frequency_analysis")
-    ]
-
-    config["plot"]["input"] = [
-        {
-            "phenotype": "old/phenotypic",
-            "genetic": "old/genetic",
-            "frequency_analysis": "old/frequencies",
-        }
-    ]
-    replot = load_parental_tasks(config, tmp_path, monkeypatch)["task_combine"]()
-    assert [p.parent.name for p in replot["file_dep"]] == [
-        "phenotypic",
-        "frequencies",
-    ]
+    config["plot"]["summary"] = "results/trend/previous/commercial/summary.tsv"
+    tasks = load_trend_tasks(config, tmp_path, monkeypatch)
+    plot = tasks["task_plot"]()
+    assert tasks["ROOT_DIR"] / config["plot"]["summary"] in plot["file_dep"]
+    assert not set(plot["file_dep"]).intersection(
+        tasks["task_approval_year"]()["targets"]
+    )
 
 
-def test_parental_clumping_shares_thresholds_and_keeps_tests_separate(
-    tmp_path, monkeypatch
-):
-    config = {
-        "resources": {"threads": 2},
-        "input": {
-            "phenotype": "pheno.tsv",
-            "sample_list": "samples.tsv",
-            "bfile": "geno",
-            "gwas_dir": "gwas",
-        },
-        "traits": {"YieldPerPlant": 11},
-        "trait_groups": {"yield": ["YieldPerPlant"]},
-        "clump": {"clump_p1": 0.002, "clump_p2": 0.003},
-        "plot": {"fdr": 0.05},
-    }
-    tasks = load_parental_tasks(config, tmp_path, monkeypatch)
-
-    clumps = list(tasks["task_frequency_analysis_clump"]())
+def test_trend_clumps_ncii_tests_separately_before_matching(tmp_path, monkeypatch):
+    config = tomllib.loads((TREND / "config.toml").read_text())
+    config["traits"] = {"YieldPerPlant": 11}
+    config["gwas"].update(clump_p1=0.002, clump_p2=0.003)
+    tasks = load_trend_tasks(config, tmp_path, monkeypatch)
+    clumps = list(tasks["task_clump"]())
     assert len({task["targets"][0] for task in clumps}) == 2
     for task, kind in zip(clumps, ("A", "D"), strict=True):
         command = task["actions"][-1]
+        assert config["gwas"]["clump_bfile"] in command
         assert f"--clump-p-field P_{kind} " in command
         assert "--clump-p1 0.002 --clump-p2 0.003" in command
+
+
+def test_trend_uses_panel_lists_and_shared_genotype_counts(tmp_path, monkeypatch):
+    config = tomllib.loads((TREND / "config.toml").read_text())
+    tasks = load_trend_tasks(config, tmp_path, monkeypatch)
+    assert "task_pca" not in tasks
+    analysis = tasks["task_approval_year"]()
+    counts = tasks["task_heterozygosity"]()
+    commercial = config["commercial"]
+    root = tasks["ROOT_DIR"]
+    bed = (root / commercial["bfile"]).with_suffix(".bed")
+    assert bed in counts["file_dep"]
+    assert counts["targets"][0] in analysis["file_dep"]
+    for panel in ("WA", "TL"):
+        assert root / commercial[panel] in analysis["file_dep"]
 
 
 @pytest.mark.parametrize("qtl", [False, True], ids=["genome", "qtl"])
@@ -125,3 +112,37 @@ def test_prepared_files_feed_prediction(tmp_path, qtl, pca, het):
 
     predictions = {trait: prediction.output_path(scoring / trait) for trait in traits}
     assert set(predictions.values()) <= available
+
+
+def test_trend_trains_intercept_only_on_ncii_and_projects_to_commercial(
+    tmp_path, monkeypatch
+):
+    config = tomllib.loads((TREND / "config.toml").read_text())
+    tasks = load_trend_tasks(config, tmp_path, monkeypatch)
+    assert tasks["DOIT_CONFIG"]["default_tasks"] == ["plot"]
+    root = tasks["ROOT_DIR"]
+    target = root / config["commercial"]["bfile"]
+    models = {task["name"]: task for task in tasks["task_bayesc"]()}
+    analysis = tasks["task_approval_year"]()
+    assert "PanicleNeckLength" not in tasks["TRAITS"]
+    assert len(tasks["TRAITS"]) == 9
+    for trait in tasks["TRAITS"]:
+        inputs = models[f"intersect_sample_{trait}"]["file_dep"]
+        assert root / config["ncii"]["sample_list"] in inputs
+        assert (root / config["ncii"]["bfile"]).with_suffix(".fam") in inputs
+        train = models[f"train_{trait}"]
+        command = train["actions"][-1]
+        assert not {"--fixed", "--random"}.intersection(command)
+        assert command[command.index("--gm") + 1] == "NC"
+        assert command[command.index("--seed") + 1] == str(config["bayesc"]["seed"])
+        assert tmp_path / "bayesc" / trait / "pruned.bed" in train["file_dep"]
+        extract = models[f"extract_genome_{trait}"]
+        assert target.with_suffix(".bed") in extract["file_dep"]
+        trait_dir = tmp_path / "bayesc" / trait
+        for file in ("genome.bed", "mcmc.draws.csc", "mcmc.effect", "mcmc.lut"):
+            assert trait_dir / file in analysis["file_dep"]
+            assert trait_dir / file in train["targets"] + extract["targets"]
+        assert set(models[f"predict_{trait}"]["targets"]) <= set(analysis["file_dep"])
+    assert set(analysis["targets"]) & set(tasks["task_plot"]()["file_dep"]) == {
+        tmp_path / "commercial" / "summary.tsv"
+    }

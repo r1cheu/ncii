@@ -1,4 +1,4 @@
-"""Forest plots of change per decade of parental breeding year."""
+"""Forest plots of commercial approval-year slopes."""
 
 from pathlib import Path
 
@@ -12,12 +12,15 @@ from matplotlib.ticker import MaxNLocator
 
 from ncii import plotting
 from ncii.traits import TRAITS
+from ncii.trends.commercial import MEASURES
 
-COLUMNS = {
-    "phenotype": ("Phenotype", plotting.GREEN),
-    "increasing": ("Trait-increasing allele\nfrequency", plotting.BLUE),
-    "positive": ("H$^{+}$ (D > 0)", plotting.ORANGE),
-    "negative": ("H$^{-}$ (D < 0)", plotting.ORANGE),
+TITLES = {
+    "phenotype": "Phenotype",
+    "GEBV": "GEBV",
+    "GEDD": "GEDD",
+    "increasing": "Trait-increasing allele\nfrequency",
+    "positive": "H$^{+}$ (D > 0)",
+    "negative": "H$^{-}$ (D < 0)",
 }
 
 STYLE = mpl.RcParams(
@@ -34,73 +37,131 @@ STYLE = mpl.RcParams(
 )
 
 
+PANELS = {
+    "WA": (-0.17, "o", plotting.BLUE),
+    "TL": (0.17, "s", plotting.RED),
+}
+
+
+def scaled_trends(data: pd.DataFrame) -> pd.DataFrame:
+    """Convert estimates and both CI endpoints to the displayed units."""
+    subset = data.copy()
+    estimates = ["beta_per_decade", "ci_low", "ci_high"]
+    divisors = subset["pheno_sd"].where(subset["measure"] == "phenotype", 1.0)
+    genetic = subset["measure"].isin(["GEBV", "GEDD"])
+    divisors = divisors.mask(genetic, subset["ncii_f1_sd"])
+    subset[estimates] = subset[estimates].div(divisors, axis=0)
+    return subset
+
+
+def trend_limits(scaled: pd.DataFrame) -> dict[str, tuple[float, float]]:
+    """Give each measure a linear axis covering zero and all of its CIs."""
+    limits = {}
+    locator = MaxNLocator(nbins=10, steps=[1, 2, 5, 10])
+    for measure, rows in scaled.groupby("measure"):
+        low = min(0.0, rows["ci_low"].min())
+        high = max(0.0, rows["ci_high"].max())
+        if low == high:
+            limits[str(measure)] = (-1.0, 1.0)
+        else:
+            ticks = locator.tick_values(low, high)
+            limits[str(measure)] = (ticks[0], ticks[-1])
+    return limits
+
+
 def plot_column(
-    ax: Axes, points: pd.DataFrame, limit: float, fdr: float, color: str
+    ax: Axes,
+    rows: pd.DataFrame,
+    traits: list[str],
+    limits: tuple[float, float],
+    fdr: float,
 ) -> None:
-    valid = points.dropna(subset=["beta_per_decade"])
     ax.axvline(0, lw=0.6, color=plotting.GRAY, zorder=0)
-    ax.hlines(valid.index, valid["ci_low"], valid["ci_high"], color, lw=0.7)
-    ax.scatter(
-        valid["beta_per_decade"],
-        valid.index,
-        s=10,
-        edgecolors=color,
-        facecolors=np.where(valid["p_adj"] < fdr, color, "white"),
-        linewidths=0.7,
-        zorder=3,
-    )
-    ax.set_xticks([-limit, 0, limit], [f"−{limit:g}", "0", f"{limit:g}"])
-    ax.set_xlim(-1.1 * limit, 1.1 * limit)
-    ax.set_ylim(len(points) - 0.4, -0.6)
+    for panel, (offset, marker, shade) in PANELS.items():
+        data = rows.loc[rows.panel == panel]
+        points = data.set_index("trait").reindex(traits).reset_index()
+        valid = points.dropna(subset=["beta_per_decade"])
+        y = valid.index.to_numpy() + offset
+        ax.hlines(y, valid["ci_low"], valid["ci_high"], color=shade, lw=0.6)
+        filled = valid["p_adj"] < fdr
+        if "inference" in valid:
+            excludes_zero = (valid["ci_low"] > 0) | (valid["ci_high"] < 0)
+            filled = filled.mask(valid["inference"] == "BayesC", excludes_zero)
+        ax.scatter(
+            valid["beta_per_decade"],
+            y,
+            marker=marker,
+            s=3.6,
+            edgecolors=shade,
+            facecolors=np.where(filled, shade, "white"),
+            linewidths=0.5,
+            zorder=3,
+        )
+    low, high = limits
+    ticks = [low, 0, high] if low < 0 < high else np.linspace(low, high, 3)
+    ax.set_xticks(ticks, [f"{x:g}".replace("-", "−") for x in ticks])
+    pad = (high - low) * 0.04
+    ax.set_xlim(low - pad, high + pad)
+    ax.set_ylim(len(traits) - 0.4, -0.6)
     ax.spines[["left", "right", "top"]].set_visible(False)
     ax.tick_params(axis="x", length=2, width=0.55, pad=2)
     ax.tick_params(axis="y", length=0, pad=5)
 
 
-def plot_trends(data: pd.DataFrame, term: str, fdr: float, output_prefix: Path) -> None:
-    subset = data.loc[data["term"] == term].copy()
+def plot_trends(
+    data: pd.DataFrame,
+    fdr: float,
+    output_prefix: Path,
+) -> None:
+    if "n_pcs" in data and data["n_pcs"].gt(0).any():
+        raise ValueError("This summary includes PC adjustment.")
+    # Earlier heterozygosity-only summaries have no adjustment flag.
+    adjusted = "het_adjusted" not in data or data["het_adjusted"].iloc[0]
+    model = "Adjusted for heterozygosity" if adjusted else "Unadjusted"
+    caption = f"Change per decade of approval\n{model}"
+    headings = [
+        (0, 0, "Panel SD"),
+        (1, 2, "BayesC (NCII F$_1$ SD)"),
+        (3, 3, "Additive QTL (pp)"),
+        (4, 5, "Dominance QTL (pp)"),
+    ]
+    subset = scaled_trends(data)
     traits = subset["trait"].unique().tolist()
-    scaled = subset["measure"] == "phenotype"
-    estimates = ["beta_per_decade", "ci_low", "ci_high"]
-    subset.loc[scaled, estimates] = subset.loc[scaled, estimates].div(
-        subset.loc[scaled, "pheno_sd"], axis=0
-    )
+    limits = trend_limits(subset)
     with plotting.PLOT_LOCK, mpl.rc_context(STYLE):
-        height = 30 + 5 * len(traits)
+        height = 34 + 8 * len(traits)
         fig = Figure(figsize=(183 / 25.4, height / 25.4))
-        axes = fig.subplots(1, len(COLUMNS), sharey=True)
+        axes = fig.subplots(1, len(MEASURES), sharey=True)
         fig.subplots_adjust(
             left=39 / 183,
             right=0.98,
             top=1 - 16 / height,
-            bottom=14 / height,
+            bottom=18 / height,
             wspace=0.2,
         )
-        locator = MaxNLocator(
-            nbins=1, min_n_ticks=1, steps=[1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
-        )
-        for col, (measure, (title, color)) in enumerate(COLUMNS.items()):
+        for col, measure in enumerate(MEASURES):
             rows = subset.loc[subset["measure"] == measure]
-            maximum = rows[["ci_low", "ci_high"]].abs().max().max()
-            limit = locator.tick_values(0, maximum)[-1] if pd.notna(maximum) else 1
-            points = rows.set_index("trait").reindex(traits).reset_index()
             ax = axes[col]
-            plot_column(ax, points, limit, fdr, color)
-            ax.set_title(title, fontsize=6, pad=3)
+            plot_column(ax, rows, traits, limits[measure], fdr)
+            ax.set_title(TITLES[measure], fontsize=6, pad=3)
+            ax.text(
+                -0.03,
+                1.075,
+                "abcdef"[col],
+                transform=ax.transAxes,
+                fontsize=8,
+                weight="bold",
+            )
 
         axes[0].set_yticks(range(len(traits)), [TRAITS[t].label for t in traits])
         fig.text(
             0.012,
             1 - 5 / height,
-            f"{term.capitalize()} breeding year",
+            caption,
             weight="bold",
             va="center",
         )
-        for start, end, heading in (
-            (0, 0, "SD per decade"),
-            (1, 1, "Additive QTL (pp per decade)"),
-            (2, 3, "Dominance QTL heterozygosity (pp per decade)"),
-        ):
+        for start, end, heading in headings:
             left = axes[start].get_position().x0
             right = axes[end].get_position().x1
             fig.text(
@@ -112,28 +173,34 @@ def plot_trends(data: pd.DataFrame, term: str, fdr: float, output_prefix: Path) 
                 weight="bold",
             )
 
+        panel_handles = [
+            Line2D([], [], marker=marker, color=shade, ms=3.3, ls="", label=panel)
+            for panel, (_, marker, shade) in PANELS.items()
+        ]
+        interval_label = "95% CI"
+        filled_label = f"FDR < {fdr:g}"
+        if "inference" in data and data["inference"].eq("BayesC").any():
+            interval_label = "95% CI (a, d–f) or 95% CrI (b, c)"
+            filled_label += " (a, d–f) or CrI excludes zero (b, c)"
         handles = [
-            Line2D([], [], color="black", lw=0.7, label="95% CI"),
+            *panel_handles,
+            Line2D([], [], color="black", lw=0.6, label=interval_label),
             Line2D(
-                [], [], marker="o", color="black", ms=3.3, ls="", label=f"FDR < {fdr:g}"
-            ),
-            Line2D(
-                [],
-                [],
-                marker="o",
-                color="black",
-                ms=3.3,
-                mfc="white",
-                ls="",
-                label=f"FDR ≥ {fdr:g}",
+                [], [], marker="o", color="black", ms=3.3, ls="", label=filled_label
             ),
         ]
         fig.legend(
             handles=handles,
             loc="lower center",
-            ncols=3,
+            ncols=len(handles),
             frameon=False,
-            bbox_to_anchor=(0.39, 0),
+            bbox_to_anchor=(0.5, 4 / height),
         )
-        fig.text(0.6, 3.3 / height, "pp, percentage points", va="center")
+        fig.text(
+            0.5,
+            2.7 / height,
+            "pp, percentage points    Blank cells indicate no estimate",
+            ha="center",
+            va="center",
+        )
         plotting.save_figure(fig, output_prefix)

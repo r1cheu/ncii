@@ -12,7 +12,7 @@ from doit.tools import create_folder
 
 from ncii.plink import bfile_path
 
-__all__ = ["train", "predict"]
+__all__ = ["train", "predict", "encoded_genotypes"]
 
 
 def train(
@@ -50,6 +50,8 @@ def train(
         "--threads",
         "1",
     ]
+    if "seed" in mcmc:
+        cmd.extend(["--seed", str(mcmc["seed"])])
     for covariate in fixed:
         cmd.extend(["--fixed", f"{covariate}:q"])
     if ridge is not None:
@@ -83,7 +85,10 @@ def predict(prefix: Path, bfile: Path, output: Path) -> dict[str, Any]:
     }
 
 
-def score_genotypes(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
+def encoded_genotypes(
+    bfile: Path, effect: Path, lut: Path
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[gelexy.GeneticMode, np.ndarray]]:
+    """Align genotypes to the NCII effect rows and reuse the fitted coding."""
     effects = pd.read_table(effect, dtype={"SNP": str, "A1": str, "A2": str})
     with open_bed(bfile.with_suffix(".bed")) as bed:
         # The LUT follows the effect rows, including their allele orientation.
@@ -99,11 +104,12 @@ def score_genotypes(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
         encoded = gelexy.encode(
             dosages, gelexy.GeneticMode.A | gelexy.GeneticMode.D, lut
         )
-        pd.DataFrame(
-            {
-                "FID": bed.fid,
-                "IID": bed.iid,
-                "A": encoded[gelexy.GeneticMode.A] @ effects["BETA_A"].to_numpy(),
-                "D": encoded[gelexy.GeneticMode.D] @ effects["BETA_D"].to_numpy(),
-            }
-        ).to_csv(output, sep="\t", index=False)
+        samples = pd.DataFrame({"FID": bed.fid, "IID": bed.iid})
+    return samples, effects, encoded
+
+
+def score_genotypes(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
+    samples, effects, encoded = encoded_genotypes(bfile, effect, lut)
+    samples["A"] = encoded[gelexy.GeneticMode.A] @ effects["BETA_A"].to_numpy()
+    samples["D"] = encoded[gelexy.GeneticMode.D] @ effects["BETA_D"].to_numpy()
+    samples.to_csv(output, sep="\t", index=False)
