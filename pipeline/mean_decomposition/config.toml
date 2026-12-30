@@ -11,7 +11,7 @@ ridge = "data/songjiang2025_ridge_GSID.tsv"
 
 [params]
 folds = 5              # Hold out whole maternal families across all traits.
-repeats = 5
+repeats = 10
 seed = 42              # Seed for the sequence of maternal splits.
 random_pve = 0.1       # Prior variance fraction for ridge when enabled.
 min_geno_count = 10

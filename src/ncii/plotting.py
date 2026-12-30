@@ -8,6 +8,7 @@ from matplotlib.figure import Figure
 
 BLUE = "#3B6EA5"
 ORANGE = "#E69F00"
+TEAL = "#008C91"
 GREEN = "#2A8C55"
 PURPLE = "#8856A7"
 RED = "#C95B42"

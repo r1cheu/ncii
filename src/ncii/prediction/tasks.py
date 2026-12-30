@@ -7,13 +7,13 @@ from typing import Any
 from ncii.plink import extract
 from ncii.prep import PreparedTrait
 
-from .bayesc import predict, train
+from .bayesc import Mode, predict, train
 
 __all__ = ["output_path", "tasks"]
 
 
-def output_path(directory: Path) -> Path:
-    return directory / "pred.tsv"
+def output_path(directory: Path, mode: Mode = "AD") -> Path:
+    return directory / ("pred_A_only.tsv" if mode == "A" else "pred.tsv")
 
 
 def tasks(
@@ -26,8 +26,10 @@ def tasks(
     threads: int,
     sample: Path | None = None,
     ridge: tuple[Path, float] | None = None,
+    predict_mean: bool = True,
+    modes: tuple[Mode, ...] = ("AD",),
 ) -> Iterator[dict[str, Any]]:
-    """Fit and score BayesC using shared QTLs or each trait's pruned markers."""
+    """Prepare scoring genotypes, fit BayesC and optionally score posterior means."""
     qtl_bfile = None
     if clump is not None:
         qtl_bfile = clump.parent / "qtl"
@@ -39,7 +41,6 @@ def tasks(
 
     for trait, files in prepared.items():
         d = out_dir / trait
-        prefix = d / "mcmc"
         if qtl_bfile is None:
             train_bfile = files.pruned
             pred_bfile = d / "genome"
@@ -68,20 +69,26 @@ def tasks(
                 ),
             }
 
-        yield {
-            "basename": "train",
-            "name": trait,
-            **train(
-                prefix,
-                files.phenotype,
-                train_bfile,
-                files.covariates,
-                mcmc=mcmc,
-                ridge=ridge,
-            ),
-        }
-        yield {
-            "basename": "predict",
-            "name": trait,
-            **predict(prefix, pred_bfile, output_path(d)),
-        }
+        # Both fits use the same prepared training and scoring genotypes.
+        for mode in modes:
+            suffix = "_A_only" if mode == "A" else ""
+            prefix = d / f"mcmc{suffix}"
+            yield {
+                "basename": f"train{suffix}",
+                "name": trait,
+                **train(
+                    prefix,
+                    files.phenotype,
+                    train_bfile,
+                    files.covariates,
+                    mcmc=mcmc,
+                    mode=mode,
+                    ridge=ridge,
+                ),
+            }
+            if predict_mean:
+                yield {
+                    "basename": f"predict{suffix}",
+                    "name": trait,
+                    **predict(prefix, pred_bfile, output_path(d, mode), mode=mode),
+                }

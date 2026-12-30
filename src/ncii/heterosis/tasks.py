@@ -7,14 +7,15 @@ from typing import Any
 from doit.tools import create_folder
 
 from .metrics import BetterParentMode
+from .posterior import posterior_tables
 from .summary import summary_tables
-from .validation import out_of_fold_metrics
+from .validation import FoldPredictions, out_of_fold_metrics
 
 __all__ = ["evaluate_cv", "summarize"]
 
 
 def evaluate_cv(
-    predictions: Mapping[tuple[int, int], Path],
+    predictions: Mapping[tuple[int, int], FoldPredictions],
     folds: Path,
     phenotype: Path,
     trait: str,
@@ -29,19 +30,25 @@ def evaluate_cv(
         metrics.to_csv(output, sep="\t", index=False)
 
     return {
-        "file_dep": [folds, phenotype, *predictions.values()],
+        "file_dep": [
+            folds,
+            phenotype,
+            *(path for pair in predictions.values() for path in pair),
+        ],
         "targets": [output],
         "actions": [(create_folder, [output.parent]), run],
         "clean": True,
     }
 
 
-def summarize(heterosis_paths: Mapping[str, Path], out_dir: Path) -> dict[str, Any]:
-    """Report fold diagnostics, repeat estimates and their mean and SD."""
+def summarize(
+    heterosis_paths: Mapping[str, Path], draw_paths: Mapping[str, Path], out_dir: Path
+) -> dict[str, Any]:
+    """Report CV diagnostics and full-sample posterior decompositions."""
     by_fold = out_dir / "heterosis_summary_by_fold.tsv"
     by_repeat = out_dir / "heterosis_summary_by_repeat.tsv"
     summary = out_dir / "heterosis_summary.tsv"
-    variance_by_repeat = out_dir / "variance_decomposition_by_repeat.tsv"
+    mean = out_dir / "mean_decomposition.tsv"
     variance = out_dir / "variance_decomposition.tsv"
 
     def run() -> None:
@@ -49,12 +56,14 @@ def summarize(heterosis_paths: Mapping[str, Path], out_dir: Path) -> dict[str, A
         tables.by_fold.to_csv(by_fold, sep="\t", index=False)
         tables.by_repeat.to_csv(by_repeat, sep="\t", index=False)
         tables.summary.to_csv(summary, sep="\t", index=False)
-        tables.variance_by_repeat.to_csv(variance_by_repeat, sep="\t", index=False)
-        tables.variance.to_csv(variance, sep="\t", index=False)
+
+        means, variances = posterior_tables(draw_paths)
+        means.to_csv(mean, sep="\t", index=False)
+        variances.to_csv(variance, sep="\t", index=False)
 
     return {
-        "file_dep": list(heterosis_paths.values()),
-        "targets": [by_fold, by_repeat, summary, variance_by_repeat, variance],
+        "file_dep": [*heterosis_paths.values(), *draw_paths.values()],
+        "targets": [by_fold, by_repeat, summary, mean, variance],
         "actions": [(create_folder, [out_dir]), run],
         "clean": True,
     }

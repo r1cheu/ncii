@@ -4,63 +4,26 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
-
-from .metrics import GeneticComponent
 
 __all__ = ["SummaryTables", "summary_tables"]
 
 
 def summary_rows(trait: str, data: pd.DataFrame) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
-    for metric, group in data.groupby("metric", sort=False):
-        obs = group["obs"]
-        obs_mean = obs.mean()
-        obs_ref_mean = group["obs_ref"].mean()
-        for component in GeneticComponent:
-            pred = group[component.pred_column]
-            pred_mean = pred.mean()
-            rows.append(
-                {
-                    "trait": trait,
-                    "metric": str(metric),
-                    "component": component,
-                    "n": len(group),
-                    "obs_mean": obs_mean,
-                    "obs_ref_mean": obs_ref_mean,
-                    "pred_mean": pred_mean,
-                    "pred_pct": 100 * pred_mean / obs_ref_mean,
-                    "obs_pct": 100 * obs_mean / obs_ref_mean,
-                    "mean_ratio": pred_mean / obs_mean if obs_mean != 0 else np.nan,
-                    "corr": obs.corr(pred),
-                }
-            )
-    return rows
-
-
-def variance_components(trait: str, data: pd.DataFrame) -> list[dict[str, object]]:
-    # Normalize within each repeat before averaging the signed percentages.
+    """Compare independent A-only and A+D fits on the same held-out crosses."""
     rows = []
     for metric, group in data.groupby("metric", sort=False):
-        additive = group[GeneticComponent.A.pred_column]
-        dominance = group[GeneticComponent.D.pred_column]
-        total = group[GeneticComponent.AD.pred_column].var()
-        var_a = additive.var()
-        var_d = dominance.var()
-        cov = additive.cov(dominance)
+        obs = group["obs"]
+        r_a = obs.corr(group["pred_A_only"])
+        r_ad = obs.corr(group["pred_AD"])
         rows.append(
             {
                 "trait": trait,
-                "metric": metric,
+                "metric": str(metric),
                 "n": len(group),
-                "var_A": var_a,
-                "var_D": var_d,
-                "cov_AD": cov,
-                "var_pred_AD": total,
-                "pct_var_A": 100 * var_a / total,
-                "pct_var_D": 100 * var_d / total,
-                "pct_twice_cov_AD": 200 * cov / total,
+                "corr_A_only": r_a,
+                "corr_AD": r_ad,
+                "delta_r": r_ad - r_a,
             }
         )
     return rows
@@ -85,32 +48,23 @@ class SummaryTables:
     by_fold: pd.DataFrame
     by_repeat: pd.DataFrame
     summary: pd.DataFrame
-    variance_by_repeat: pd.DataFrame
-    variance: pd.DataFrame
 
 
 def summary_tables(heterosis_paths: Mapping[str, Path]) -> SummaryTables:
     rows = []
     fold_rows = []
-    variance_rows = []
     for trait, path in heterosis_paths.items():
         data = pd.read_table(path, dtype={"FID": str, "IID": str, "metric": str})
         for repeat, group in data.groupby("repeat"):
             rows.extend({"repeat": repeat, **row} for row in summary_rows(trait, group))
-            variance_rows.extend(
-                {"repeat": repeat, **row} for row in variance_components(trait, group)
-            )
             for fold, test in group.groupby("fold"):
                 fold_rows.extend(
                     {"repeat": repeat, "fold": fold, **row}
                     for row in summary_rows(trait, test)
                 )
     estimates = pd.DataFrame(rows)
-    variances = pd.DataFrame(variance_rows)
     return SummaryTables(
         by_fold=pd.DataFrame(fold_rows),
         by_repeat=estimates,
-        summary=aggregate_repeats(estimates, ["trait", "metric", "component"]),
-        variance_by_repeat=variances,
-        variance=aggregate_repeats(variances, ["trait", "metric"]),
+        summary=aggregate_repeats(estimates, ["trait", "metric"]),
     )

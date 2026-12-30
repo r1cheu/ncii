@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
 
 import numpy as np
 import pandas as pd
@@ -11,15 +11,20 @@ from ncii.samples import read_fam, read_samples
 
 from .metrics import BetterParentMode, compute_metrics
 
-__all__ = ["maternal_folds", "write_folds", "out_of_fold_metrics"]
+__all__ = ["FoldPredictions", "maternal_folds", "write_folds", "out_of_fold_metrics"]
+
+
+def hybrid_pedigree(samples: pd.DataFrame) -> pd.DataFrame:
+    hybrids = samples[samples["IID"].str.contains("~", regex=False)].copy()
+    hybrids[["Mother", "Father"]] = hybrids["IID"].str.split("~", n=1, expand=True)
+    return hybrids
 
 
 def maternal_folds(
     samples: pd.DataFrame, *, n_folds: int, repeats: int, seed: int
 ) -> pd.DataFrame:
     """Shuffle mothers once per repeat and share the resulting splits across traits."""
-    hybrids = samples[samples["IID"].str.contains("~", regex=False)].copy()
-    hybrids[["Mother", "Father"]] = hybrids["IID"].str.split("~", n=1, expand=True)
+    hybrids = hybrid_pedigree(samples)
     mothers = np.sort(hybrids["Mother"].unique())
     rng = np.random.default_rng(seed)
     frames = []
@@ -65,8 +70,13 @@ def write_folds(
         score.to_csv(directory / "score.tsv", sep="\t", index=False)
 
 
+class FoldPredictions(NamedTuple):
+    additive_only: Path
+    joint: Path
+
+
 def out_of_fold_metrics(
-    predictions: Mapping[tuple[int, int], Path],
+    predictions: Mapping[tuple[int, int], FoldPredictions],
     folds: Path,
     phenotype: Path,
     trait: str,
@@ -83,9 +93,13 @@ def out_of_fold_metrics(
     )[trait]
     frames = []
     splits = hybrids.groupby(["repeat", "fold"])
-    for (repeat, fold), pred_path in predictions.items():
+    for (repeat, fold), paths in predictions.items():
         test = cast(pd.DataFrame, splits.get_group((repeat, fold)))
-        pred_by_id = pd.read_table(pred_path, index_col="IID", dtype={"IID": str})
+        pred_by_id = pd.read_table(paths.joint, index_col="IID", dtype={"IID": str})
+        additive_only = pd.read_table(
+            paths.additive_only, index_col="IID", dtype={"IID": str}
+        )
+        pred_by_id["A_only"] = additive_only.loc[pred_by_id.index, "A"]
         frame = compute_metrics(test, obs_by_id, pred_by_id, bph_mode)
         frame.insert(2, "repeat", repeat)
         frame.insert(3, "fold", fold)

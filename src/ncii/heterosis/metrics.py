@@ -1,5 +1,6 @@
 """Compute observed and predicted contrasts against the same parental reference."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -25,16 +26,6 @@ class GeneticComponent(StrEnum):
     D = "D"
     AD = "A+D"
 
-    @property
-    def pred_column(self) -> str:
-        match self:
-            case GeneticComponent.A:
-                return "pred_A"
-            case GeneticComponent.D:
-                return "pred_D"
-            case GeneticComponent.AD:
-                return "pred_AD"
-
 
 @dataclass(frozen=True, slots=True)
 class Triplet:
@@ -43,11 +34,11 @@ class Triplet:
     father: np.ndarray
 
     @classmethod
-    def from_mapping(cls, hybrids: pd.DataFrame, values_by_id: pd.Series) -> Triplet:
+    def from_mapping(cls, hybrids: pd.DataFrame, values: pd.DataFrame) -> Triplet:
         return cls(
-            f1=hybrids["IID"].map(values_by_id).to_numpy(dtype=np.float64),
-            mother=hybrids["Mother"].map(values_by_id).to_numpy(dtype=np.float64),
-            father=hybrids["Father"].map(values_by_id).to_numpy(dtype=np.float64),
+            f1=values.reindex(hybrids["IID"]).to_numpy(dtype=np.float64),
+            mother=values.reindex(hybrids["Mother"]).to_numpy(dtype=np.float64),
+            father=values.reindex(hybrids["Father"]).to_numpy(dtype=np.float64),
         )
 
     @property
@@ -55,16 +46,16 @@ class Triplet:
         return 0.5 * (self.mother + self.father)
 
 
-def compute_metrics(
+def contrast_matrices(
     hybrids: pd.DataFrame,
     observations: pd.Series,
-    predictions: pd.DataFrame,
+    scores: pd.DataFrame,
     bph_mode: BetterParentMode,
-) -> pd.DataFrame:
+) -> Iterator[tuple[pd.DataFrame, np.ndarray]]:
     """Choose the better parent by phenotype, averaging ties for all effects."""
-    obs = Triplet.from_mapping(hybrids, observations)
-    additive = Triplet.from_mapping(hybrids, predictions["A"])
-    dominance = Triplet.from_mapping(hybrids, predictions["D"])
+    # A single observation column broadcasts the same choice across all draws.
+    obs = Triplet.from_mapping(hybrids, observations.to_frame())
+    genetic = Triplet.from_mapping(hybrids, scores)
 
     both = np.isfinite(obs.mother) & np.isfinite(obs.father)
     better = np.greater if bph_mode is BetterParentMode.MAX else np.less
@@ -85,25 +76,31 @@ def compute_metrics(
             case HeterosisMetric.BFH:
                 return values.father
 
-    frames: list[pd.DataFrame] = []
     for metric in HeterosisMetric:
         obs_ref = reference(obs, metric)
-        obs_heterosis = obs.f1 - obs_ref
-        pred_additive = additive.f1 - reference(additive, metric)
-        pred_dominance = dominance.f1 - reference(dominance, metric)
+        frame = hybrids[["FID", "IID"]].assign(
+            metric=metric, obs=(obs.f1 - obs_ref)[:, 0], obs_ref=obs_ref[:, 0]
+        )
+        if frame["obs"].isna().all():
+            yield frame.iloc[:0], genetic.f1[:0]
+            continue
+        difference = genetic.f1 - reference(genetic, metric)
+        valid = frame["obs"].notna().to_numpy() & np.isfinite(difference).all(axis=1)
+        yield frame.loc[valid], difference[valid]
 
-        metric_df = pd.DataFrame(
-            {
-                "FID": hybrids["FID"].to_numpy(),
-                "IID": hybrids["IID"].to_numpy(),
-                "metric": metric,
-                "obs": obs_heterosis,
-                "obs_ref": obs_ref,
-                GeneticComponent.A.pred_column: pred_additive,
-                GeneticComponent.D.pred_column: pred_dominance,
-                GeneticComponent.AD.pred_column: pred_additive + pred_dominance,
-            }
-        ).dropna()
-        frames.append(metric_df)
 
+def compute_metrics(
+    hybrids: pd.DataFrame,
+    observations: pd.Series,
+    predictions: pd.DataFrame,
+    bph_mode: BetterParentMode,
+) -> pd.DataFrame:
+    """Contrast both fitted models against the same observed parent."""
+    frames = []
+    for frame, differences in contrast_matrices(
+        hybrids, observations, predictions[["A_only", "A", "D"]], bph_mode
+    ):
+        frame["pred_A_only"], frame["pred_A"], frame["pred_D"] = differences.T
+        frame["pred_AD"] = frame["pred_A"] + frame["pred_D"]
+        frames.append(frame)
     return pd.concat(frames, ignore_index=True)

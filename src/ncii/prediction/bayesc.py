@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import gelexy
 import numpy as np
@@ -12,7 +12,9 @@ from doit.tools import create_folder
 
 from ncii.plink import bfile_path
 
-__all__ = ["train", "predict", "encoded_genotypes"]
+__all__ = ["Mode", "train", "predict", "encoded_genotypes"]
+
+type Mode = Literal["A", "AD"]
 
 
 def train(
@@ -22,6 +24,7 @@ def train(
     fixed: tuple[Path, ...],
     *,
     mcmc: Mapping[str, int],
+    mode: Mode = "AD",
     ridge: tuple[Path, float] | None = None,
 ) -> dict[str, Any]:
     """Fit BayesC using the trait's training genotypes and covariates."""
@@ -34,7 +37,7 @@ def train(
         "--gm",
         "NC",
         "--mode",
-        "AD",
+        mode,
         "--bfile",
         str(train_bfile),
         "--pheno",
@@ -73,20 +76,22 @@ def train(
     }
 
 
-def predict(prefix: Path, bfile: Path, output: Path) -> dict[str, Any]:
+def predict(
+    prefix: Path, bfile: Path, output: Path, *, mode: Mode = "AD"
+) -> dict[str, Any]:
     """Score the prediction cohort using the fitted marker effects and coding."""
     effect = prefix.with_suffix(".effect")
     lut = prefix.with_suffix(".lut")
     return {
         "file_dep": [*bfile_path(bfile), effect, lut],
         "targets": [output],
-        "actions": [(score_genotypes, [bfile, effect, lut, output])],
+        "actions": [(score_genotypes, [bfile, effect, lut, output, mode])],
         "clean": True,
     }
 
 
 def encoded_genotypes(
-    bfile: Path, effect: Path, lut: Path
+    bfile: Path, effect: Path, lut: Path, *, mode: Mode = "AD"
 ) -> tuple[pd.DataFrame, pd.DataFrame, dict[gelexy.GeneticMode, np.ndarray]]:
     """Align genotypes to the NCII effect rows and reuse the fitted coding."""
     effects = pd.read_table(effect, dtype={"SNP": str, "A1": str, "A2": str})
@@ -101,15 +106,19 @@ def encoded_genotypes(
         ):
             raise ValueError(f"Allele mismatch between {bfile} and {effect}")
         dosages = bed.read(np.s_[:, indices], dtype="float64")
-        encoded = gelexy.encode(
-            dosages, gelexy.GeneticMode.A | gelexy.GeneticMode.D, lut
-        )
+        coding = gelexy.GeneticModeSet(gelexy.GeneticMode.A)
+        if mode == "AD":
+            coding = coding | gelexy.GeneticMode.D
+        encoded = gelexy.encode(dosages, coding, lut)
         samples = pd.DataFrame({"FID": bed.fid, "IID": bed.iid})
     return samples, effects, encoded
 
 
-def score_genotypes(bfile: Path, effect: Path, lut: Path, output: Path) -> None:
-    samples, effects, encoded = encoded_genotypes(bfile, effect, lut)
+def score_genotypes(
+    bfile: Path, effect: Path, lut: Path, output: Path, mode: Mode = "AD"
+) -> None:
+    samples, effects, encoded = encoded_genotypes(bfile, effect, lut, mode=mode)
     samples["A"] = encoded[gelexy.GeneticMode.A] @ effects["BETA_A"].to_numpy()
-    samples["D"] = encoded[gelexy.GeneticMode.D] @ effects["BETA_D"].to_numpy()
+    if mode == "AD":
+        samples["D"] = encoded[gelexy.GeneticMode.D] @ effects["BETA_D"].to_numpy()
     samples.to_csv(output, sep="\t", index=False)

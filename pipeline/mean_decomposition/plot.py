@@ -5,7 +5,6 @@ from typing import Any
 import matplotlib as mpl
 import matplotlib.lines as mlines
 import matplotlib.patches as mpatches
-import matplotlib.patheffects as path_effects
 import numpy as np
 import pandas as pd
 from doit.tools import create_folder
@@ -28,8 +27,7 @@ __all__ = ["heterosis_decomposition"]
 PALETTE: dict[str, str] = {
     "additive": plotting.BLUE,
     "dominance": plotting.ORANGE,
-    "covariance": plotting.PURPLE,
-    "net": "black",
+    "net": plotting.TEAL,
     "density": plotting.GRAY,
     "interval_95": plotting.LIGHT_BLUE,
     "interval_80": plotting.MID_BLUE,
@@ -207,88 +205,89 @@ def draw_distribution_panel(
     )
 
 
+def draw_interval(
+    axis: Axes,
+    y: np.ndarray,
+    table: pd.DataFrame,
+    column: str,
+) -> None:
+    """Draw capped 95% credible intervals."""
+    low = table[f"{column}_cri_low"].to_numpy()
+    high = table[f"{column}_cri_high"].to_numpy()
+    style: dict[str, Any] = dict(color="black", linewidth=0.5, zorder=3)
+    axis.hlines(y, low, high, **style)
+    for x in (low, high):
+        axis.vlines(x, y - 0.055, y + 0.055, **style)
+
+
 def draw_mean_panel(
     axis: Axes,
-    metric_summary: pd.DataFrame,
+    means: pd.DataFrame,
     traits: Sequence[str],
     metric: HeterosisMetric,
     y_positions: list[int],
 ) -> None:
-    # Each repeat scales all contrasts by the same observed reference mean.
-    percentages = metric_summary.pivot(
-        index="trait", columns="component", values="pred_pct"
-    ).loc[list(traits)]
-    observed = metric_summary[
-        metric_summary["component"] == GeneticComponent.AD
-    ].set_index("trait")
-    additive = percentages[GeneticComponent.A].to_numpy()
-    dominance = percentages[GeneticComponent.D].to_numpy()
-    net = percentages[GeneticComponent.AD].to_numpy()
-    obs = observed.loc[list(traits), "obs_pct"].to_numpy()
+    def component_rows(component: GeneticComponent) -> pd.DataFrame:
+        rows = means[means["component"] == component]
+        return rows.set_index("trait").loc[list(traits)]
 
+    additive = component_rows(GeneticComponent.A)
+    dominance = component_rows(GeneticComponent.D)
+    total = component_rows(GeneticComponent.AD)
+    start_d = additive["pct_ref"].to_numpy()
     y = np.asarray(y_positions)
-    bar_height = 0.17
-    middle_height = 0.19
-    bar_offset = (middle_height + bar_height) / 2
+    offset = 0.21
+    height = 0.17
+    edge = offset + height / 2
     axis.axvline(0, color=PALETTE["spine"], linewidth=0.45, zorder=1)
-    outer_edge = bar_offset + bar_height / 2
     axis.vlines(
-        additive,
-        y - outer_edge,
-        y + outer_edge,
-        color=PALETTE["spine"],
-        linewidth=0.4,
-        zorder=2.5,
+        start_d, y - edge, y + edge, color=PALETTE["spine"], linewidth=0.4, zorder=2.5
     )
     bars_a = axis.barh(
-        y + bar_offset,
-        additive,
-        height=bar_height,
+        y + offset,
+        start_d,
+        height=height,
         color=PALETTE["additive"],
         linewidth=0,
-        zorder=2,
         label="A",
+        zorder=2,
     )
     bars_d = axis.barh(
-        y - bar_offset,
-        dominance,
-        left=additive,
-        height=bar_height,
+        y - offset,
+        dominance["pct_ref"],
+        left=start_d,
+        height=height,
         color=PALETTE["dominance"],
         linewidth=0,
-        zorder=2,
         label="D",
+        zorder=2,
     )
-
-    # Match the bars in print units, including the circle stroke and diamond tips.
-    panel_height_pt = axis.bbox.height * 72 / axis.figure.dpi
-    marker_height = bar_height * panel_height_pt / np.ptp(axis.get_ylim())
-    circle_stroke = 0.4
+    draw_interval(axis, y, total, "pct_ref")
     measured = axis.scatter(
-        obs,
+        total["obs_pct"],
         y,
         marker="o",
-        s=(marker_height - circle_stroke) ** 2,
-        facecolors="white",
-        edgecolors=PALETTE["net"],
-        linewidths=circle_stroke,
-        zorder=3,
+        s=9,
+        facecolor="white",
+        edgecolor="black",
+        linewidth=0.55,
         label="Observed",
+        zorder=4,
     )
     predicted = axis.scatter(
-        net,
+        total["pct_ref"],
         y,
         marker="D",
-        s=marker_height**2 / 2,
-        color=PALETTE["net"],
-        edgecolors="none",
-        path_effects=[path_effects.withStroke(linewidth=0.45, foreground="white")],
-        zorder=4,
-        label="Predicted",
+        s=8,
+        facecolor=PALETTE["net"],
+        edgecolor="white",
+        linewidth=0.3,
+        label="A + D",
+        zorder=5,
     )
     axis.use_sticky_edges = False
     axis.margins(x=0.07)
-    axis.xaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 2.5, 5, 10]))
+    axis.xaxis.set_major_locator(MaxNLocator(nbins=5, steps=[1, 2, 2.5, 5, 10]))
     reference = {
         HeterosisMetric.BPH: "better-parent",
         HeterosisMetric.MPH: "mid-parent",
@@ -297,7 +296,7 @@ def draw_mean_panel(
     format_panel_axis(
         axis,
         "b",
-        "Mean decomposition",
+        "Mean decomposition (95% credible interval for A + D)",
         f"Difference (% of {reference} mean)",
         [bars_a, bars_d, predicted, measured],
     )
@@ -309,39 +308,36 @@ def draw_prediction_panel(
     traits: Sequence[str],
     y_positions: list[int],
 ) -> None:
-    # Each correlation is the mean of the out-of-fold correlations across repeats.
-    correlations = metric_summary.pivot(
-        index="trait", columns="component", values="corr"
-    ).loc[list(traits)]
-    axis.set_xlim(
-        min(-0.10, correlations.min().min() - 0.05),
-        max(0.85, correlations.max().max() + 0.05),
-    )
+    # Points and bars show mean ± 1 SD across complete maternal CV repeats.
+    correlations = metric_summary.set_index("trait").loc[list(traits)]
     axis.xaxis.set_major_locator(MultipleLocator(0.2))
     axis.axvline(0, color="#606060", linewidth=0.45, zorder=1)
 
-    components = [
-        (GeneticComponent.A, 0.23, "additive", "o", 9),
-        (GeneticComponent.D, 0.0, "dominance", "s", 9),
-        (GeneticComponent.AD, -0.23, "net", "D", 7),
+    models = [
+        ("corr_A_only", "A-only", 0.15, "additive", "o", 2.5),
+        ("corr_AD", "A + D", -0.15, "net", "D", 2.2),
     ]
     handles = []
     y = np.asarray(y_positions)
-    for component, offset, key, marker, size in components:
-        values = correlations[component].to_numpy()
-        axis.hlines(y + offset, 0, values, color=PALETTE[key], linewidth=0.6, zorder=2)
-        points = axis.scatter(
-            values,
+    for column, label, offset, key, marker, size in models:
+        points = axis.errorbar(
+            correlations[column].to_numpy(),
             y + offset,
-            marker=marker,
-            s=size,
+            xerr=correlations[f"{column}_sd"].to_numpy(),
+            fmt=marker,
+            linestyle="none",
+            markersize=size,
+            markeredgewidth=0.5,
+            elinewidth=0.6,
+            capsize=1.2,
             color=PALETTE[key],
-            edgecolors="none",
-            label=str(component),
+            label=label,
             zorder=3,
         )
         handles.append(points)
 
+    low, high = axis.dataLim.intervalx
+    axis.set_xlim(min(-0.10, low - 0.05), max(0.85, high + 0.05))
     format_panel_axis(
         axis, "c", "Predictive ability", "Pearson correlation (r)", handles
     )
@@ -349,44 +345,46 @@ def draw_prediction_panel(
 
 def draw_variance_panel(
     axis: Axes,
-    percentages: np.ndarray,
+    variance: pd.DataFrame,
     metric: HeterosisMetric,
     y_positions: list[int],
 ) -> None:
-    # Leave 10 percentage points beyond the most negative bar or the zero line.
-    axis.set_xlim(min(0, percentages.min()) - 10, max(125, percentages.max() + 5))
-    axis.xaxis.set_major_locator(MaxNLocator(nbins=8, steps=[1, 2, 2.5, 5, 10]))
     axis.axvline(0, color=PALETTE["spine"], linewidth=0.45, zorder=1)
     axis.axvline(100, color="#858585", linewidth=0.4, linestyle=(0, (3, 2)), zorder=1)
     components = [
-        ("Var(A)", "additive", 0.22),
-        ("Var(D)", "dominance", 0.0),
-        ("2Cov(A, D)", "covariance", -0.22),
+        ("pct_var_A", "Var(A)", PALETTE["additive"], 0.23),
+        ("pct_var_D", "Var(D)", PALETTE["dominance"], 0.0),
+        ("pct_var_AD", "Var(A + D)", PALETTE["net"], -0.23),
     ]
     handles = []
-    y = np.asarray(y_positions)
-    for (label, key, offset), values in zip(components, percentages.T, strict=True):
+    for column, label, color, offset in components:
+        y = np.asarray(y_positions) + offset
         bars = axis.barh(
-            y + offset,
-            values,
+            y,
+            variance[column],
             height=0.17,
-            color=PALETTE[key],
+            color=color,
             linewidth=0,
             label=label,
             zorder=2,
         )
+        draw_interval(axis, y, variance, column)
         handles.append(bars)
+    axis.use_sticky_edges = False
+    axis.margins(x=0.07)
+    axis.xaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 2.5, 5, 10]))
     format_panel_axis(
         axis,
         "d",
-        f"Variance of predicted {metric}",
-        "Component (% of predicted variance)",
+        "Variance decomposition (95% credible intervals)",
+        f"Contribution to observed {metric} variance (%)",
         handles,
     )
 
 
 def heterosis_decomposition(
     summary_path: Path | str,
+    mean_path: Path | str,
     variance_path: Path | str,
     heterosis_paths: Mapping[str, Path | str],
     traits: Sequence[str],
@@ -394,28 +392,25 @@ def heterosis_decomposition(
     output_prefix: Path | str,
     group: str,
 ) -> dict[str, Any]:
-    """Plot observed heterosis, mean components, prediction and predicted variance."""
+    """Show posterior decompositions alongside observed heterosis and CV accuracy."""
     summary_file = Path(summary_path)
     trait_files = {trait: Path(heterosis_paths[trait]) for trait in traits}
     out = Path(output_prefix)
     group_title = GROUP_TITLES[group]
 
     def run() -> None:
-        summary_df = pd.read_table(
-            summary_file, dtype={"trait": str, "metric": str, "component": str}
-        )
+        summary_df = pd.read_table(summary_file, dtype={"trait": str, "metric": str})
         metric_summary = summary_df[
             (summary_df["metric"] == metric) & summary_df["trait"].isin(traits)
         ]
         # Test sets with only paternal references have BFH but no BPH or MPH.
         if metric_summary.empty:
             return
+        means = pd.read_table(mean_path)
+        means = means[means["metric"] == metric]
         variance = pd.read_table(variance_path)
-        percentages = (
-            variance[variance["metric"] == metric]
-            .set_index("trait")
-            .loc[list(traits), ["pct_var_A", "pct_var_D", "pct_twice_cov_AD"]]
-            .to_numpy()
+        variance = (
+            variance[variance["metric"] == metric].set_index("trait").loc[list(traits)]
         )
         relative_by_trait = {
             trait: observed_percentages(path, metric)
@@ -427,7 +422,7 @@ def heterosis_decomposition(
         abbreviations = [TRAITS[trait].abbreviation for trait in traits]
         # Dimensions in points, laid out for a 183 mm double-column figure.
         width = 183 / 25.4 * 72
-        panel_height = 20 * len(traits)
+        panel_height = 23 * len(traits)
         height = 2 * panel_height + 106
         with plotting.PLOT_LOCK, mpl.rc_context(STYLE):
             figure = Figure(figsize=(width / 72, height / 72))
@@ -469,9 +464,9 @@ def heterosis_decomposition(
             draw_distribution_panel(
                 panel_distribution, relative_by_trait, metric, y_positions
             )
-            draw_mean_panel(panel_mean, metric_summary, traits, metric, y_positions)
+            draw_mean_panel(panel_mean, means, traits, metric, y_positions)
             draw_prediction_panel(panel_prediction, metric_summary, traits, y_positions)
-            draw_variance_panel(panel_variance, percentages, metric, y_positions)
+            draw_variance_panel(panel_variance, variance, metric, y_positions)
             plotting.save_figure(figure, out)
 
     return {
@@ -479,6 +474,7 @@ def heterosis_decomposition(
             Path(__file__),
             Path(plotting.__file__),
             summary_file,
+            Path(mean_path),
             Path(variance_path),
             *trait_files.values(),
         ],

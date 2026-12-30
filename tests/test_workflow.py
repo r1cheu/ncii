@@ -1,4 +1,5 @@
 import runpy
+import sys
 import tomllib
 from pathlib import Path
 
@@ -146,3 +147,39 @@ def test_trend_trains_intercept_only_on_ncii_and_projects_to_commercial(
     assert set(analysis["targets"]) & set(tasks["task_plot"]()["file_dep"]) == {
         tmp_path / "commercial" / "summary.tsv"
     }
+
+
+def test_mean_decomposition_fits_both_models_only_in_cv(tmp_path, monkeypatch):
+    pipeline = TREND.parent / "mean_decomposition"
+    config = tomllib.loads((pipeline / "config.toml").read_text())
+    config["traits"] = {"YieldPerPlant": 11}
+    config["params"].update(folds=2, repeats=1)
+    monkeypatch.syspath_prepend(str(pipeline))
+    monkeypatch.delitem(sys.modules, "plot", raising=False)
+    monkeypatch.setattr(workflow, "start_run", lambda *args: (config, tmp_path, {}))
+    tasks = runpy.run_path(str(pipeline / "dodo.py"))
+    full = list(tasks["task_full_model"]())
+    assert [t["basename"] for t in full if t["basename"].startswith("full_train")] == [
+        "full_train"
+    ]
+    cv = list(tasks["task_cross_validation"]())
+    evaluation = next(tasks["task_heterosis"]())
+    for fold in (1, 2):
+        group = {
+            t["basename"]: t
+            for t in cv
+            if t["name"] == f"repeat_1_fold_{fold}_YieldPerPlant"
+        }
+        assert group["train"]["file_dep"] == group["train_A_only"]["file_dep"]
+        assert set(group["train"]["targets"]).isdisjoint(
+            group["train_A_only"]["targets"]
+        )
+        for mode, suffix in (("A", "_A_only"), ("AD", "")):
+            train = group[f"train{suffix}"]
+            cmd = train["actions"][-1]
+            assert cmd[cmd.index("--mode") + 1] == mode
+            score = group[f"predict{suffix}"]
+            prefix = Path(cmd[cmd.index("--out") + 1])
+            assert prefix.with_suffix(".lut") in score["file_dep"]
+            assert prefix.with_suffix(".effect") in score["file_dep"]
+            assert score["targets"][0] in evaluation["file_dep"]
