@@ -27,7 +27,7 @@ __all__ = ["heterosis_decomposition"]
 PALETTE: dict[str, str] = {
     "additive": plotting.BLUE,
     "dominance": plotting.ORANGE,
-    "net": plotting.TEAL,
+    "net": "#CC79A7",
     "density": plotting.GRAY,
     "interval_95": plotting.LIGHT_BLUE,
     "interval_80": plotting.MID_BLUE,

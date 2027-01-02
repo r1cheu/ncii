@@ -1,4 +1,4 @@
-"""Approval-decade slopes for paired NCII BayesC marker-effect draws."""
+"""Restorer breeding-decade slopes for paired NCII BayesC marker-effect draws."""
 
 from pathlib import Path
 
@@ -9,13 +9,14 @@ import pandas as pd
 from ncii.plink import bfile_path
 from ncii.prediction.bayesc import encoded_genotypes
 
+from .analysis import design_matrix, informative_hybrids
 from .frequency_analysis import IDS
 
 COMPONENTS = {"GEBV": gelexy.GeneticMode.A, "GEDD": gelexy.GeneticMode.D}
 
 
 def model_files(directory: Path) -> list[Path]:
-    """Commercial genotypes and fitted NCII model for one trait."""
+    """NCII genotypes and fitted model for one trait."""
     return [
         *bfile_path(directory / "genome"),
         directory / "mcmc.effect",
@@ -28,11 +29,8 @@ def slope_weights(
     samples: pd.DataFrame, panel: pd.DataFrame, *, adjust_het: bool
 ) -> np.ndarray:
     """Return the OLS decade row in BED order, zero outside the panel."""
-    design = pd.DataFrame(
-        {"intercept": 1.0, "decade": (panel["approval_year"] - 2000) / 10}
-    )
-    if adjust_het:
-        design["genome_het"] = panel["genome_het"]
+    panel = informative_hybrids(panel, adjust_het=adjust_het)
+    design = design_matrix(panel, adjust_het=adjust_het)
     indices = pd.MultiIndex.from_frame(samples[IDS]).get_indexer(
         pd.MultiIndex.from_frame(panel[IDS])
     )
@@ -82,7 +80,7 @@ def posterior_slopes(
 
 
 def summarize(slopes: pd.DataFrame) -> pd.DataFrame:
-    """Report NCII effect uncertainty separately from the commercial HC3 analysis."""
+    """Report NCII effect uncertainty separately from the NCII HC3 analysis."""
     keys = ["panel", "trait", "het_adjusted"]
     draws = slopes.melt(
         id_vars=keys,

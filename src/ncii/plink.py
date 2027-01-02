@@ -72,6 +72,7 @@ def clump(
     p_kind: str = "AD",
     clump_p1: float = 1e-5,
     clump_p2: float = 1e-4,
+    clump_kb: int = 2000,
 ) -> dict[str, Any]:
     """Build a doit task dict for LD clumping via plink2."""
     if p_kind not in {"A", "D", "AD"}:
@@ -84,13 +85,18 @@ def clump(
     cmd = (
         f"{plink} --clump {assoc_files} --clump-p-field P_{p_kind} "
         f"--clump-p1 {clump_p1} --clump-p2 {clump_p2} "
-        f"--clump-r2 0.2 --clump-kb 2000 --threads {threads} --out {out}"
+        f"--clump-r2 0.2 --clump-kb {clump_kb} --threads {threads} --out {out}"
     )
     return {
         "file_dep": [*file_dep, *assoc_paths],
         "uptodate": [
             config_changed(
-                {"p_kind": p_kind, "clump_p1": clump_p1, "clump_p2": clump_p2}
+                {
+                    "p_kind": p_kind,
+                    "clump_p1": clump_p1,
+                    "clump_p2": clump_p2,
+                    "clump_kb": clump_kb,
+                }
             )
         ],
         "targets": [out_file],

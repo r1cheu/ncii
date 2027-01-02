@@ -3,40 +3,30 @@ total_cores = 24
 threads = 2
 
 [ncii]
-phenotype = "data/sh_f1_restorer_new_replaced_add_pedigree_and_breeding_year.phen"
-sample_list = "data/trend/final_WA_TL.list"
-# Shared markers from final_WA_TL, in the same order as v2839_xian.
-bfile = "data/trend/final_WA_TL"
+phenotype = "data/sh_f1_restorer_maintainer_GSID.tsv"
+WA = "data/WA_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
+TL = "data/TL_pedigree_confirmed_drop_unrestoring_and_jing_hybrid_GSID.list"
+bfile = "data/pseudo_1127"
+adjust_het = true
 
 [gwas]
-directory = "data/v8223_indica_WA_TL"
-# Use the full NCII panel as the LD reference for WA/TL GWAS clumping.
-clump_bfile = "data/final_xian_manudrop"
+directory = "data/v8223_indica"
+bfile = "data/final_xian_manudrop"
 clump_p1 = 1e-6
-clump_p2 = 1e-5
+clump_p2 = 1e-4
+clump_kb = 1000
 
 [bayesc]
-# M1 uses an intercept as the only fixed effect.
+enabled = true 
 min_geno_count = 10
-iters = 30000
-burn_in = 20000
+iters = 3000
+burn_in = 2000
 thin = 5
 seed = 42
 
-[commercial]
-phenotype = "data/f1_2839_final.tsv"
-bfile = "data/trend/v2839_xian"
-WA = "data/v2839_WA_indica.list"
-TL = "data/v2839_TL_indica.list"
-# Set to false for the unadjusted approval-year trend.
-adjust_het = true
-
 [plot]
 fdr = 0.05
-# To redraw a previous run without refitting, set
-# summary = "results/trend/<run>/commercial/summary.tsv"
 
-# Zero-based column indices after IID in the NCII phenotype table.
 [traits]
 YieldPerPlant = 11
 TotalGrainNumberPerPanicle = 14

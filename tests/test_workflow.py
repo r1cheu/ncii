@@ -32,42 +32,53 @@ def load_trend_tasks(config, tmp_path, monkeypatch):
 
 def test_trend_replot_uses_only_the_saved_summary(tmp_path, monkeypatch):
     config = tomllib.loads((TREND / "config.toml").read_text())
-    config["plot"]["summary"] = "results/trend/previous/commercial/summary.tsv"
+    config["plot"]["summary"] = "results/trend/previous/summary.tsv"
     tasks = load_trend_tasks(config, tmp_path, monkeypatch)
     plot = tasks["task_plot"]()
     assert tasks["ROOT_DIR"] / config["plot"]["summary"] in plot["file_dep"]
     assert not set(plot["file_dep"]).intersection(
-        tasks["task_approval_year"]()["targets"]
+        tasks["task_breeding_year"]()["targets"]
     )
 
 
-def test_trend_clumps_ncii_tests_separately_before_matching(tmp_path, monkeypatch):
+def test_trend_clumps_additive_and_dominance_separately(tmp_path, monkeypatch):
     config = tomllib.loads((TREND / "config.toml").read_text())
     config["traits"] = {"YieldPerPlant": 11}
-    config["gwas"].update(clump_p1=0.002, clump_p2=0.003)
+    config["gwas"].update(clump_p1=0.002, clump_p2=0.003, clump_kb=750)
     tasks = load_trend_tasks(config, tmp_path, monkeypatch)
     clumps = list(tasks["task_clump"]())
     assert len({task["targets"][0] for task in clumps}) == 2
     for task, kind in zip(clumps, ("A", "D"), strict=True):
         command = task["actions"][-1]
-        assert config["gwas"]["clump_bfile"] in command
+        assert config["gwas"]["bfile"] in command
         assert f"--clump-p-field P_{kind} " in command
         assert "--clump-p1 0.002 --clump-p2 0.003" in command
+        assert "--clump-kb 750 " in command
 
 
-def test_trend_uses_panel_lists_and_shared_genotype_counts(tmp_path, monkeypatch):
+def test_trend_uses_ncii_genotypes_for_both_qtl_rates_and_genome_het(
+    tmp_path, monkeypatch
+):
     config = tomllib.loads((TREND / "config.toml").read_text())
+    config["ncii"]["bfile"] = str(tmp_path / "pseudo")
+    config["gwas"]["bfile"] = str(tmp_path / "ld")
     tasks = load_trend_tasks(config, tmp_path, monkeypatch)
-    assert "task_pca" not in tasks
-    analysis = tasks["task_approval_year"]()
+    assert not list(tasks["task_bayesc"]())
+    analysis = tasks["task_breeding_year"]()
     counts = tasks["task_heterozygosity"]()
-    commercial = config["commercial"]
-    root = tasks["ROOT_DIR"]
-    bed = (root / commercial["bfile"]).with_suffix(".bed")
-    assert bed in counts["file_dep"]
+    samples = tasks["task_samples"]()
+    pseudo = set(plink.bfile_path(tmp_path / "pseudo"))
+    ld = set(plink.bfile_path(tmp_path / "ld"))
+    assert pseudo <= set(counts["file_dep"])
+    assert pseudo <= set(analysis["file_dep"])
+    assert ld.isdisjoint(analysis["file_dep"])
+    assert ld <= set(next(tasks["task_clump"]())["file_dep"])
+    assert samples["targets"][0] in counts["file_dep"]
     assert counts["targets"][0] in analysis["file_dep"]
     for panel in ("WA", "TL"):
-        assert root / commercial[panel] in analysis["file_dep"]
+        path = tasks["ROOT_DIR"] / config["ncii"][panel]
+        assert path in analysis["file_dep"]
+        assert path in samples["file_dep"]
 
 
 @pytest.mark.parametrize("qtl", [False, True], ids=["genome", "qtl"])
@@ -115,21 +126,20 @@ def test_prepared_files_feed_prediction(tmp_path, qtl, pca, het):
     assert set(predictions.values()) <= available
 
 
-def test_trend_trains_intercept_only_on_ncii_and_projects_to_commercial(
-    tmp_path, monkeypatch
-):
+def test_trend_optional_bayesc_trains_and_scores_within_ncii(tmp_path, monkeypatch):
     config = tomllib.loads((TREND / "config.toml").read_text())
+    config["bayesc"]["enabled"] = True
     tasks = load_trend_tasks(config, tmp_path, monkeypatch)
     assert tasks["DOIT_CONFIG"]["default_tasks"] == ["plot"]
     root = tasks["ROOT_DIR"]
-    target = root / config["commercial"]["bfile"]
+    samples = tasks["task_samples"]()["targets"][0]
     models = {task["name"]: task for task in tasks["task_bayesc"]()}
-    analysis = tasks["task_approval_year"]()
+    analysis = tasks["task_breeding_year"]()
     assert "PanicleNeckLength" not in tasks["TRAITS"]
     assert len(tasks["TRAITS"]) == 9
     for trait in tasks["TRAITS"]:
         inputs = models[f"intersect_sample_{trait}"]["file_dep"]
-        assert root / config["ncii"]["sample_list"] in inputs
+        assert samples in inputs
         assert (root / config["ncii"]["bfile"]).with_suffix(".fam") in inputs
         train = models[f"train_{trait}"]
         command = train["actions"][-1]
@@ -138,14 +148,15 @@ def test_trend_trains_intercept_only_on_ncii_and_projects_to_commercial(
         assert command[command.index("--seed") + 1] == str(config["bayesc"]["seed"])
         assert tmp_path / "bayesc" / trait / "pruned.bed" in train["file_dep"]
         extract = models[f"extract_genome_{trait}"]
-        assert target.with_suffix(".bed") in extract["file_dep"]
+        assert samples in extract["file_dep"]
+        assert set(plink.bfile_path(tasks["BFILE"])) <= set(extract["file_dep"])
         trait_dir = tmp_path / "bayesc" / trait
         for file in ("genome.bed", "mcmc.draws.csc", "mcmc.effect", "mcmc.lut"):
             assert trait_dir / file in analysis["file_dep"]
             assert trait_dir / file in train["targets"] + extract["targets"]
         assert set(models[f"predict_{trait}"]["targets"]) <= set(analysis["file_dep"])
     assert set(analysis["targets"]) & set(tasks["task_plot"]()["file_dep"]) == {
-        tmp_path / "commercial" / "summary.tsv"
+        tmp_path / "summary.tsv"
     }
 
 

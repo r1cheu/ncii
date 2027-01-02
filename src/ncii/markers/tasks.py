@@ -17,6 +17,7 @@ def tasks(
     p_kind: str,
     clump_p1: float,
     clump_p2: float,
+    clump_kb: int,
     threads: int,
 ) -> Iterator[dict[str, Any]]:
     """Run one PLINK clump per trait."""
@@ -30,6 +31,7 @@ def tasks(
                 p_kind=p_kind,
                 clump_p1=clump_p1,
                 clump_p2=clump_p2,
+                clump_kb=clump_kb,
                 threads=threads,
             ),
         }

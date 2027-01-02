@@ -12,7 +12,10 @@ IDS = ["FID", "IID"]
 
 
 def calculate_rates(
-    hybrids: pd.DataFrame, loci: pd.DataFrame, bfile: Path, traits: Iterable[str]
+    hybrids: pd.DataFrame,
+    loci: pd.DataFrame,
+    bfile: Path,
+    traits: Iterable[str],
 ) -> pd.DataFrame:
     """Average allele dosage fractions or heterozygote indicators over called loci."""
     snps = loci["SNP"].unique()

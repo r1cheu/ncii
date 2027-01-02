@@ -3,33 +3,42 @@ import pandas as pd
 import pytest
 
 from ncii.trends import posterior
-from ncii.trends.commercial import fit_decade, summarize
+from ncii.trends.analysis import MEASURES, fit_decade, summarize
 from ncii.trends.posterior import slope_weights
 
 
 def test_unadjusted_decade_ignores_heterozygosity():
     data = pd.DataFrame(
         {
-            "approval_year": [1990, 1990, 2000, 2010, 2010, 2020],
+            "Mother": "m",
+            "Father": range(6),
+            "paternal_breeding_year": [1990, 1990, 2000, 2010, 2010, 2020],
             "genome_het": [np.nan, 25, 26, 28, 29, 30],
             "phenotype": [3, 4, 2, 1, 2, 5],
         }
     )
     result = fit_decade(data, "phenotype", adjust_het=False)
-    expected = np.polyfit(data.approval_year, data.phenotype, 1)[0] * 10
+    expected = np.polyfit(data.paternal_breeding_year, data.phenotype, 1)[0] * 10
     assert result["beta_per_decade"] == pytest.approx(expected)
     assert result["n"] == len(data)
     assert not result["het_adjusted"]
     assert fit_decade(data, "phenotype")["het_adjusted"]
 
 
-def test_slope_per_decade_controls_only_for_heterozygosity():
+def test_slope_per_decade_controls_for_heterozygosity_and_maternal_line():
     rng = np.random.default_rng(42)
     year = np.repeat(np.arange(1990, 2020, 2), 3)
     decade = (year - 2000) / 10
     het = rng.normal(size=len(year)) - decade + 25
-    data = pd.DataFrame({"approval_year": year, "genome_het": het})
-    data["phenotype"] = 2 * decade + 3 * het
+    data = pd.DataFrame(
+        {
+            "paternal_breeding_year": year,
+            "genome_het": het,
+            "Mother": year >= 2004,
+            "Father": year,
+        }
+    )
+    data["phenotype"] = 2 * decade + 3 * het + 100 * data.Mother
     data.loc[0, "phenotype"] = np.nan
     data.loc[1, "genome_het"] = np.nan
     result = fit_decade(data, "phenotype")
@@ -43,24 +52,34 @@ def test_slope_per_decade_controls_only_for_heterozygosity():
     assert fit_decade(data.assign(phenotype=0), "phenotype")["status"] == "constant"
 
 
-def test_hc3_uses_leverage_and_qtl_keeps_year_clusters():
+@pytest.mark.parametrize("measure", [*MEASURES, "genome_het"])
+def test_hc3_uses_leverage_for_all_trends(measure):
     rng = np.random.default_rng(172)
     year = np.repeat(np.arange(1990, 2012, 2), 4)
     decade = (year - 2000) / 10
     het = rng.normal(25, 2, len(year))
     y = 3 * decade + het + rng.normal(size=len(year)) * (decade + 2)
-    data = pd.DataFrame({"approval_year": year, "genome_het": het, "positive": y})
-    x = np.column_stack([np.ones(len(year)), decade, het])
+    data = pd.DataFrame(
+        {
+            "paternal_breeding_year": year,
+            "genome_het": het,
+            "Mother": year >= 2004,
+            "Father": year,
+        }
+    )
+    data[measure] = y
+    adjust_het = measure != "genome_het"
+    x = np.column_stack([np.ones(len(year)), decade])
+    if adjust_het:
+        x = np.column_stack([x, het])
+    x = np.column_stack([x, data.Mother])
     inv = np.linalg.pinv(x)
     leverage = np.diag(x @ inv)
     residual = y - x @ (inv @ y)
     expected = np.linalg.norm(inv[1] * residual / (1 - leverage))
-    for measure in ("phenotype", "GEBV", "GEDD"):
-        data[measure] = y
-        fit = fit_decade(data, measure)
-        assert fit["inference"] == "HC3"
-        assert fit["se_per_decade"] == pytest.approx(expected)
-    assert fit_decade(data, "positive")["inference"] == "year_cluster"
+    fit = fit_decade(data, measure, adjust_het=adjust_het)
+    assert fit["inference"] == "HC3"
+    assert fit["se_per_decade"] == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("adjust_het", [True, False])
@@ -68,16 +87,21 @@ def test_posterior_slopes_match_individual_draw_regressions(adjust_het):
     rng = np.random.default_rng(12)
     samples = pd.DataFrame({"FID": "f", "IID": np.arange(10)})
     panel = samples.iloc[[4, 2, 9, 1, 0, 6, 8]].assign(
-        approval_year=[1991, 1995, 1995, 2000, 2005, 2010, 2017],
+        Mother=["a", "b", "a", "b", "a", "b", "a"],
+        Father=range(7),
+        paternal_breeding_year=[1991, 1995, 1995, 2000, 2005, 2010, 2017],
         genome_het=[20, 21, 19, 21, 18, 16, 18],
     )
     encoded = rng.normal(size=(10, 12))
     coefficients = rng.normal(size=(12, 30))
     weights = slope_weights(samples, panel, adjust_het=adjust_het)
     actual = (weights @ encoded) @ coefficients
-    x = np.column_stack([np.ones(len(panel)), (panel.approval_year - 2000) / 10])
+    x = np.column_stack(
+        [np.ones(len(panel)), (panel.paternal_breeding_year - 2000) / 10]
+    )
     if adjust_het:
         x = np.column_stack([x, panel.genome_het])
+    x = np.column_stack([x, panel.Mother == "b"])
     scores = encoded[panel.IID] @ coefficients
     expected = np.linalg.lstsq(x, scores, rcond=None)[0][1]
     np.testing.assert_allclose(actual, expected, atol=1e-12)
@@ -108,7 +132,10 @@ def test_adjustment_separates_panels_measures_and_omits_untested_traits():
                 frame["positive"] = np.nan
             frames.append(
                 frame.assign(
-                    approval_year=np.arange(1990, 2020),
+                    Mother="a",
+                    Father=range(30),
+                    het_difference=frame.positive - frame.negative,
+                    paternal_breeding_year=np.arange(1990, 2020),
                     panel=panel,
                     trait=trait,
                     n_additive=1,
@@ -117,8 +144,7 @@ def test_adjustment_separates_panels_measures_and_omits_untested_traits():
                     pheno_sd=1,
                 )
             )
-    training = pd.DataFrame({"trait": ["a", "b"], "ncii_f1_sd": 1})
-    summary = summarize(pd.concat(frames, ignore_index=True), training)
+    summary = summarize(pd.concat(frames, ignore_index=True))
     genetic = summary.loc[summary.measure.isin(["GEBV", "GEDD"])]
     assert genetic.inference.eq("HC3").all()
     assert genetic[["pvalue", "p_adj", "se_per_decade"]].notna().all().all()
@@ -133,6 +159,14 @@ def test_adjustment_separates_panels_measures_and_omits_untested_traits():
     assert np.isnan(positive.p_adj.iloc[0])
     assert positive.p_adj.iloc[1] == pytest.approx(positive.pvalue.iloc[1])
     assert summary.loc[summary.measure == "negative", "n_tests"].eq(2).all()
+    difference = summary.loc[summary.measure == "het_difference"]
+    assert difference.n_tests.tolist() == [1, 1, 2, 2]
+    assert difference.iloc[0].status == "no_observations"
+    assert np.isnan(difference.iloc[0].p_adj)
+    paired = frames[1].assign(gap=frames[1].positive - frames[1].negative)
+    expected = fit_decade(paired, "gap")
+    for field in ("beta_per_decade", "se_per_decade", "pvalue"):
+        assert difference.iloc[1][field] == pytest.approx(expected[field])
 
 
 def test_supplementary_posterior_intervals_are_separate_from_hc3():
@@ -155,21 +189,21 @@ def test_supplementary_posterior_intervals_are_separate_from_hc3():
     assert genetic.loc[genetic.measure == "GEDD", "prob_positive"].eq(1).all()
 
 
-def test_training_scale_includes_only_the_fitted_hybrids(tmp_path):
-    from ncii.trends.commercial import training_summary
-
-    phenotype = tmp_path / "all.tsv"
-    phenotype.write_text(
-        "FID\tIID\tType\nA\tA\tHybrid\nB\tB\tHybrid\nC\tC\tParent\nD\tD\tNaN\n"
+def test_rates_constant_within_mothers_have_no_pvalue():
+    data = pd.DataFrame(
+        {
+            "Mother": ["a", "a", "a", "b", "b", "b", "c", "c"],
+            "Father": range(8),
+            "paternal_breeding_year": [1990, 2000, 2010, 1990, 2000, 2010, 2000, 2010],
+            "genome_het": [23, 21, 22, 24, 20, 19, 21, 24],
+            "negative": [0, 0, 0, 100, 100, 100, 0, np.nan],
+        }
     )
-    train = tmp_path / "train.tsv"
-    train.write_text("FID\tIID\ttrait\nB\tB\t8\nC\tC\t100\nA\tA\t6\nD\tD\t80\n")
-    summary = training_summary(phenotype, {"trait": train}).iloc[0]
-    assert summary.n_training == 4
-    assert summary.n_untyped == 1
-    assert summary.n_hybrids == 2
-    assert summary.n_parents == 1
-    assert summary.ncii_f1_sd == pytest.approx(np.sqrt(2))
+    fit = fit_decade(data, "negative")
+    assert fit["status"] == "constant_within_mother"
+    assert fit["n"] == 6
+    assert fit["n_mothers"] == 2
+    assert np.isnan(fit["pvalue"])
 
 
 def test_projection_uses_training_codes_and_rejects_unaligned_alleles(tmp_path):
@@ -210,17 +244,20 @@ def test_projection_uses_training_codes_and_rejects_unaligned_alleles(tmp_path):
         score_genotypes(bfile, effect, lut, output)
 
 
-def test_dated_hybrids_keep_predictions_with_missing_commercial_phenotypes(tmp_path):
+def test_hybrids_keep_qtl_and_scores_with_missing_phenotypes(tmp_path):
     from bed_reader import to_bed
 
-    from ncii.trends.commercial import observations
+    from ncii.trends.analysis import add_scores, observations
 
     panels = {"WA": tmp_path / "WA.list"}
     panels["WA"].write_text("FID\tIID\nf\tx\nf\ty\nf\tz\n")
-    phenotype = tmp_path / "commercial.tsv"
+    phenotype = tmp_path / "ncii.tsv"
     phenotype.write_text(
-        "FID\tIID\tbreeding_year\tYieldPerPlant\tFlagLeafLength\n"
-        "f\tx\t2001\t12\tNA\nf\ty\t2011\tNA\tNA\nf\tz\tNA\t23\tNA\n"
+        "FID\tIID\tMother\tFather\tType\tpaternal_breeding_year\t"
+        "YieldPerPlant\tFlagLeafLength\n"
+        "f\tx\tm\tp1\tHybrid\t2001\t12\tNA\n"
+        "f\ty\tm\tp2\tHybrid\t2011\tNA\tNA\n"
+        "f\tz\tz\tz\tParent\t1990\t23\tNA\n"
     )
     counts = tmp_path / "genome.scount"
     counts.write_text("#FID\tIID\tHOM_CT\tHET_CT\nf\ty\t6\t2\nf\tx\t9\t1\nf\tz\t5\t5\n")
@@ -246,6 +283,9 @@ def test_dated_hybrids_keep_predictions_with_missing_commercial_phenotypes(tmp_p
         columns=["trait", "SNP", "A1", "A2", "kind", "BETA_A", "BETA_D"],
     )
     data = observations(leads, bfile, phenotype, panels, predictions, counts)
+    assert "GEBV" not in data
+    assert data.paternal_breeding_year.tolist() == [2001, 2011, 2001, 2011]
+    data = add_scores(data, predictions)
     assert data.IID.tolist() == ["x", "y", "x", "y"]
     assert data.phenotype.notna().sum() == 1
     assert data.GEBV.tolist() == [2, 1, 2, 5]

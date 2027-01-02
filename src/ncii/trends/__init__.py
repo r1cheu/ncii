@@ -1,1 +1,1 @@
-"""Approval-year trends in commercial rice hybrids using NCII effects."""
+"""Trends by restorer breeding year in NCII hybrids."""

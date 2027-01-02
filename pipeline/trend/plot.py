@@ -1,4 +1,4 @@
-"""Forest plots of commercial approval-year slopes."""
+"""Forest plots of NCII restorer breeding-year slopes."""
 
 from pathlib import Path
 
@@ -12,15 +12,16 @@ from matplotlib.ticker import MaxNLocator
 
 from ncii import plotting
 from ncii.traits import TRAITS
-from ncii.trends.commercial import MEASURES
+from ncii.trends.analysis import MEASURES
 
 TITLES = {
     "phenotype": "Phenotype",
     "GEBV": "GEBV",
     "GEDD": "GEDD",
-    "increasing": "Trait-increasing allele\nfrequency",
+    "increasing": "Trait-increasing\nallele frequency",
     "positive": "H$^{+}$ (D > 0)",
     "negative": "H$^{-}$ (D < 0)",
+    "het_difference": "H$^{+}$ − H$^{-}$",
 }
 
 STYLE = mpl.RcParams(
@@ -49,7 +50,8 @@ def scaled_trends(data: pd.DataFrame) -> pd.DataFrame:
     estimates = ["beta_per_decade", "ci_low", "ci_high"]
     divisors = subset["pheno_sd"].where(subset["measure"] == "phenotype", 1.0)
     genetic = subset["measure"].isin(["GEBV", "GEDD"])
-    divisors = divisors.mask(genetic, subset["ncii_f1_sd"])
+    if genetic.any():
+        divisors = divisors.mask(genetic, subset["score_sd"])
     subset[estimates] = subset[estimates].div(divisors, axis=0)
     return subset
 
@@ -84,9 +86,6 @@ def plot_column(
         y = valid.index.to_numpy() + offset
         ax.hlines(y, valid["ci_low"], valid["ci_high"], color=shade, lw=0.6)
         filled = valid["p_adj"] < fdr
-        if "inference" in valid:
-            excludes_zero = (valid["ci_low"] > 0) | (valid["ci_high"] < 0)
-            filled = filled.mask(valid["inference"] == "BayesC", excludes_zero)
         ax.scatter(
             valid["beta_per_decade"],
             y,
@@ -113,33 +112,32 @@ def plot_trends(
     fdr: float,
     output_prefix: Path,
 ) -> None:
-    if "n_pcs" in data and data["n_pcs"].gt(0).any():
-        raise ValueError("This summary includes PC adjustment.")
-    # Earlier heterozygosity-only summaries have no adjustment flag.
-    adjusted = "het_adjusted" not in data or data["het_adjusted"].iloc[0]
-    model = "Adjusted for heterozygosity" if adjusted else "Unadjusted"
-    caption = f"Change per decade of approval\n{model}"
+    caption = "Restorer breeding year\nChange per decade"
+    measures = [m for m in MEASURES if m in data["measure"].values]
+    letters = "abcdefg"[: len(measures)]
+    additive = measures.index("increasing")
     headings = [
         (0, 0, "Panel SD"),
-        (1, 2, "BayesC (NCII F$_1$ SD)"),
-        (3, 3, "Additive QTL (pp)"),
-        (4, 5, "Dominance QTL (pp)"),
+        (additive, additive, "Additive QTL (pp)"),
+        (additive + 1, len(measures) - 1, "Dominance QTL (pp)"),
     ]
+    if "GEBV" in measures:
+        headings.append((1, 2, "BayesC (score SD)"))
     subset = scaled_trends(data)
     traits = subset["trait"].unique().tolist()
     limits = trend_limits(subset)
     with plotting.PLOT_LOCK, mpl.rc_context(STYLE):
         height = 34 + 8 * len(traits)
         fig = Figure(figsize=(183 / 25.4, height / 25.4))
-        axes = fig.subplots(1, len(MEASURES), sharey=True)
+        axes = fig.subplots(1, len(measures), sharey=True)
         fig.subplots_adjust(
             left=39 / 183,
             right=0.98,
             top=1 - 16 / height,
             bottom=18 / height,
-            wspace=0.2,
+            wspace=0.3,
         )
-        for col, measure in enumerate(MEASURES):
+        for col, measure in enumerate(measures):
             rows = subset.loc[subset["measure"] == measure]
             ax = axes[col]
             plot_column(ax, rows, traits, limits[measure], fdr)
@@ -147,7 +145,7 @@ def plot_trends(
             ax.text(
                 -0.03,
                 1.075,
-                "abcdef"[col],
+                letters[col],
                 transform=ax.transAxes,
                 fontsize=8,
                 weight="bold",
@@ -179,9 +177,6 @@ def plot_trends(
         ]
         interval_label = "95% CI"
         filled_label = f"FDR < {fdr:g}"
-        if "inference" in data and data["inference"].eq("BayesC").any():
-            interval_label = "95% CI (a, d–f) or 95% CrI (b, c)"
-            filled_label += " (a, d–f) or CrI excludes zero (b, c)"
         handles = [
             *panel_handles,
             Line2D([], [], color="black", lw=0.6, label=interval_label),
@@ -196,10 +191,15 @@ def plot_trends(
             frameon=False,
             bbox_to_anchor=(0.5, 4 / height),
         )
+        note = "Adjusted for maternal line"
+        if data["het_adjusted"].iloc[0]:
+            note += " and genome-wide heterozygosity"
         fig.text(
             0.5,
             2.7 / height,
-            "pp, percentage points    Blank cells indicate no estimate",
+            note
+            + "    |    HC3    |    pp, percentage points"
+            + "    |    Blank cells indicate no estimate",
             ha="center",
             va="center",
         )
